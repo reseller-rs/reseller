@@ -400,9 +400,9 @@ Every admitted request **holds** its worst-case billed cost until it settles. Th
 |---|---|
 | `/v1/chat/completions`, `/v1/completions`, `/v1/responses` | Estimated input tokens plus `max_completion_tokens`, `max_tokens`, or `max_output_tokens` (else `billing.default_max_output_tokens`) for each of `n` choices |
 | `/v1/embeddings` | Estimated input tokens |
-| `/v1/images/*` | `n` images |
+| `/v1/images/*` sent as JSON | `n` images |
 | `/v1/audio/speech` | The input characters |
-| Uploads, realtime sessions, other routes | Nothing beyond the minimum |
+| Multipart uploads (image edits and variations, transcriptions), realtime sessions, other routes | Nothing beyond the minimum |
 
 The held usage is priced like real usage, at the caller's markup, and never below `billing.min_hold_usd`.
 

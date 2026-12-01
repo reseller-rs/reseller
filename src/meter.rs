@@ -881,8 +881,10 @@ impl Limit {
 }
 
 /// Oldest creation time at which an unfinished request can still be in
-/// flight: unfinished rows older than the longest upstream timeout are
-/// leftovers of a crash (or exhausted settlement retries) and never count.
+/// flight. Each attempt has its own deadline, so a request can run for the
+/// longest upstream timeout times `routing.max_attempts`. Unfinished rows
+/// older than that are leftovers of a crash (or exhausted settlement retries)
+/// and never count.
 fn in_flight_since(config: &Config) -> i64 {
     let timeout = config
         .providers
@@ -890,7 +892,8 @@ fn in_flight_since(config: &Config) -> i64 {
         .map(|p| p.timeout(config.upstream_timeout_seconds).as_secs())
         .max()
         .unwrap_or(config.upstream_timeout_seconds);
-    now() - i64::try_from(timeout).unwrap_or(i64::MAX / 2)
+    let longest = timeout.saturating_mul(u64::from(config.routing.max_attempts.max(1)));
+    now().saturating_sub(i64::try_from(longest).unwrap_or(i64::MAX / 2))
 }
 
 /// Rejects a request when its account has too many requests in flight.

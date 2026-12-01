@@ -826,6 +826,17 @@ pub async fn authorize_decide(app: &App, req: Request<Body>, ip: &str) -> Result
 // Token endpoint
 // ---------------------------------------------------------------------------
 
+/// Whether the key behind a grant still authorizes calls. A blocked, revoked or
+/// expired key, or a suspended account, is `false`; server errors propagate so
+/// callers never mistake a transient failure for a dead key.
+async fn key_active(app: &App, key_id: &str) -> Result<bool> {
+    match identity::by_key_id(app, key_id).await {
+        Ok(_) => Ok(true),
+        Err(e) if e.status.is_server_error() => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
 fn invalid_grant(description: &str) -> OErr {
     OErr::bad("invalid_grant", description)
 }
@@ -964,7 +975,7 @@ async fn exchange_code(
         ));
     }
     let key_id: String = row.get("key_id");
-    if identity::by_key_id(app, &key_id).await.is_err() {
+    if !key_active(app, &key_id).await? {
         return Err(invalid_grant(
             "The key that authorized this client is no longer active",
         ));
@@ -1012,7 +1023,9 @@ async fn refresh(
     let key_id: String = row.get("key_id");
     let reused = row.get::<i64, _>("used") != 0;
     let expired = row.get::<i64, _>("expires_at") <= now();
-    let key_ok = !reused && !expired && identity::by_key_id(app, &key_id).await.is_ok();
+    // A server error (the database is briefly unavailable) must not revoke the
+    // grant: it fails this refresh and leaves the token usable for a retry.
+    let key_ok = !reused && !expired && key_active(app, &key_id).await?;
     if !key_ok {
         // A rotated token shown again means it leaked: revoke the whole grant.
         sqlx::query("DELETE FROM oauth_grants WHERE id=?")

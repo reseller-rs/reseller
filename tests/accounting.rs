@@ -1026,6 +1026,39 @@ async fn a_changed_multipart_model_is_rejected() {
     assert_eq!(r.status(), 200);
 }
 
+/// Uploads refused mid-stream for the client's own reasons (here a changed
+/// `model` part that arrives after the upload has started) never count
+/// against the route's circuit breaker: a valid upload still goes through
+/// after more refusals than the failure threshold.
+#[tokio::test]
+async fn refused_uploads_do_not_open_the_circuit() {
+    let (t, _seen) = stt_test().await;
+    t.app.config_mut().await.routing.failure_threshold = 2;
+    for _ in 0..3 {
+        let mut head = multipart_body(Some("whisper-1"));
+        head.truncate(head.len() - b"--b--\r\n".len());
+        let tail: &[u8] =
+            b"--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncheap\r\n--b--\r\n";
+        // The second model part arrives after the upload was admitted.
+        let chunks = async_stream::stream! {
+            yield Ok::<_, std::io::Error>(head);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            yield Ok(tail.to_vec());
+        };
+        let r = reqwest::Client::new()
+            .post(format!("http://{}/v1/audio/transcriptions", t.addr))
+            .bearer_auth(t.token())
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(reqwest::Body::wrap_stream(chunks))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 400, "{}", r.text().await.unwrap());
+    }
+    let r = t.upload(multipart_body(Some("whisper-1"))).await;
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+}
+
 /// A model value longer than the limit is a 400.
 #[tokio::test]
 async fn multipart_model_over_limit_is_rejected() {

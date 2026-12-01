@@ -36,8 +36,7 @@ impl Hints {
         let duration = |name: &str| text(name).and_then(duration);
         let retry_after = text("retry-after-ms")
             .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|ms| ms.is_finite() && *ms >= 0.0)
-            .map(|ms| Duration::from_secs_f64(ms / 1000.0))
+            .and_then(|ms| seconds(ms / 1000.0))
             .or_else(|| text("retry-after").and_then(retry_after))
             .or_else(|| body.and_then(body_delay));
         Self {
@@ -76,7 +75,7 @@ impl Hints {
 fn retry_after(value: &str) -> Option<Duration> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<f64>() {
-        return (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds));
+        return self::seconds(seconds);
     }
     let when = chrono::DateTime::parse_from_rfc2822(value).ok()?;
     let wait = when.timestamp() - chrono::Utc::now().timestamp();
@@ -91,7 +90,7 @@ pub fn duration(value: &str) -> Option<Duration> {
         return None;
     }
     if let Ok(seconds) = value.parse::<f64>() {
-        return (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds));
+        return self::seconds(seconds);
     }
     let mut total = 0.0f64;
     let mut rest = value;
@@ -115,7 +114,16 @@ pub fn duration(value: &str) -> Option<Duration> {
             };
         rest = &rest[unit_end..];
     }
-    (total.is_finite() && total >= 0.0).then(|| Duration::from_secs_f64(total))
+    seconds(total)
+}
+
+/// Upstream-controlled seconds as a duration capped at `MAX_HINT`. Negative,
+/// NaN and infinite values are ignored. Finite values too large for a
+/// `Duration` (`retry-after: 1e30`) are capped instead of panicking, which
+/// would abort the release build (`panic = "abort"`).
+fn seconds(value: f64) -> Option<Duration> {
+    (value.is_finite() && value >= 0.0)
+        .then(|| Duration::try_from_secs_f64(value).map_or(MAX_HINT, |d| d.min(MAX_HINT)))
 }
 
 /// The retry delay inside an error body: Google's `error.details[].retryDelay`
@@ -178,6 +186,28 @@ mod tests {
         for bad in ["", "abc", "5x", "s", "1s2", "-3", "NaN", "inf"] {
             assert_eq!(duration(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn huge_upstream_delays_are_capped_without_panicking() {
+        for (name, value) in [
+            ("retry-after-ms", "1e300"),
+            ("retry-after", "1e30"),
+            ("x-ratelimit-reset-requests", "1e20"),
+            ("x-ratelimit-reset-tokens", "99999999999999999999h"),
+        ] {
+            let hints = Hints::parse(&headers(&[(name, value)]), None);
+            let parsed = hints
+                .retry_after
+                .or(hints.requests.reset)
+                .or(hints.tokens.reset);
+            assert_eq!(parsed, Some(MAX_HINT), "{name}: {value}");
+        }
+        let body = json!({"error": {"details": [{"retryDelay": "99999999999999999999999s"}]}});
+        assert_eq!(
+            Hints::parse(&HeaderMap::new(), Some(&body)).retry_after,
+            Some(MAX_HINT)
+        );
     }
 
     #[test]

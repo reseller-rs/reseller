@@ -423,6 +423,12 @@ impl Config {
                 && self.upstream_timeout_seconds > 0,
             "body limits and upstream_timeout_seconds must be positive"
         );
+        // Same bound as a provider's timeout_seconds. A larger value would
+        // overflow the per-attempt deadline (`Instant + timeout`).
+        anyhow::ensure!(
+            self.upstream_timeout_seconds <= 3600,
+            "upstream_timeout_seconds must be at most 3600"
+        );
         anyhow::ensure!(
             self.max_json_body_bytes <= 512 * 1024 * 1024
                 && self.max_stream_body_bytes <= 2 * 1024 * 1024 * 1024,

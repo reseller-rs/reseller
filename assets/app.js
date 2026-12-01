@@ -227,6 +227,10 @@ const ICONS = {
   home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  wrap: '<path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M4 18h5"/><path d="M15 16l-2 2 2 2"/>',
+  trendUp: '<path d="M7 17L17 7M9 7h8v8"/>',
+  trendDown: '<path d="M7 7l10 10M17 9v8H9"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 10l3 2-3 2M12 15h5"/>',
   wallet: '<path d="M4 7a2 2 0 0 1 2-2h12v4"/><path d="M4 7v11a2 2 0 0 0 2 2h14V9H6a2 2 0 0 1-2-2z"/><path d="M16 14.5h.01"/>',
 };
@@ -573,8 +577,9 @@ function table(columns, rows, { group, empty } = {}) {
   }
   return `<div class="table-wrap stack"><table><thead><tr>${columns.map(([label, , cls]) => `<th scope="col"${cls ? ` class="${cls}"` : ''}>${esc(label)}</th>`).join('')}</tr></thead>${body}</table></div>`;
 }
-function metric(label, value, hint, { tone, html, icon } = {}) {
-  return `<div class="card metric-card${tone ? ` tone-${tone}` : ''}"><div class="label">${icon ? ico(icon, 14) : ''}${esc(label)}</div><div class="metric">${html ? value : esc(value)}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+// hint, badge and extra are HTML: escape them at the call site.
+function metric(label, value, hint, { tone, html, icon, badge = '', extra = '' } = {}) {
+  return `<div class="card metric-card${tone ? ` tone-${tone}` : ''}${extra ? ' has-extra' : ''}"><div class="label">${icon ? `<span class="metric-icon">${ico(icon, 14)}</span>` : ''}<span>${esc(label)}</span>${badge}</div><div class="metric">${html ? value : esc(value)}</div>${hint ? `<div class="hint">${hint}</div>` : ''}${extra}</div>`;
 }
 // A compact label/value list. Values are HTML, so escape them at the call site.
 const facts = items => `<dl class="facts">${items.filter(Boolean).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
@@ -1581,29 +1586,203 @@ function requestDetails(r) {
   wireCopies(d);
 }
 
-/* API and MCP guidance ----------------------------------------------------------- */
+/* Code blocks -------------------------------------------------------------------
+   One component for every snippet on every page: a bar with the language (or a
+   tab per language), a wrap toggle and a copy button above highlighted source.
+   The highlighter splits plain text into tokens and escapes each one, so snippet
+   text is never interpreted as markup. Line numbers come from CSS counters and
+   stay out of the copied text. */
+const CODE_LANGS = { bash: 'Shell', python: 'Python', js: 'JavaScript', json: 'JSON', http: 'HTTP', text: 'Text' };
+const STR_DQ = String.raw`"(?:\\.|[^"\\\n])*"`;
+const STR_SQ = String.raw`'(?:\\.|[^'\\\n])*'`;
+const NUM = String.raw`-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b`;
+// Each rule is [token class, sticky regex]. Rules are tried in order at the start
+// of every word or symbol, so keywords never match inside longer identifiers.
+const HL_RULES = {
+  bash: [
+    ['comment', /(?<=^|\s)#[^\n]*/y],
+    ['string', /'[^']*'|"(?:\\.|[^"\\])*"/y],
+    ['var', /\$\{?[A-Za-z_]\w*\}?/y],
+    ['cmd', /(?<=(?:^|\n|&&|\|)[ \t]*)[a-z][\w.-]*(?=[ \t\n]|$)/y],
+    ['flag', /(?<=\s)--?[A-Za-z][\w-]*/y],
+    ['op', /\\(?=\n)|&&|\|/y],
+  ],
+  python: [
+    ['comment', /#[^\n]*/y],
+    ['string', new RegExp(`[fbr]?(?:"""[\\s\\S]*?"""|${STR_DQ}|${STR_SQ})`, 'y')],
+    ['keyword', /\b(?:and|as|async|await|class|def|elif|else|for|from|if|import|in|is|lambda|not|or|pass|return|with|yield)\b/y],
+    ['literal', /\b(?:None|True|False)\b/y],
+    ['number', new RegExp(NUM, 'y')],
+    ['fn', /[A-Za-z_]\w*(?=\()/y],
+  ],
+  js: [
+    ['comment', /\/\/[^\n]*|\/\*[\s\S]*?\*\//y],
+    ['string', new RegExp(`\`(?:\\\\.|[^\`\\\\])*\`|${STR_DQ}|${STR_SQ}`, 'y')],
+    ['keyword', /\b(?:async|await|const|default|else|export|for|from|function|if|import|let|new|of|return|var)\b/y],
+    ['literal', /\b(?:null|undefined|true|false)\b/y],
+    ['number', new RegExp(NUM, 'y')],
+    ['fn', /[A-Za-z_$][\w$]*(?=\()/y],
+  ],
+  json: [
+    ['key', new RegExp(`${STR_DQ}(?=\\s*:)`, 'y')],
+    ['string', new RegExp(STR_DQ, 'y')],
+    ['literal', /\b(?:true|false|null)\b/y],
+    ['number', new RegExp(NUM, 'y')],
+  ],
+  http: [
+    ['comment', /#[^\n]*/y],
+    ['key', /(?<=^|\n)[A-Za-z][\w-]*(?=:)/y],
+    ['keyword', /(?<=^|\n)(?:GET|POST|PUT|PATCH|DELETE|HTTP\/[\d.]+)\b/y],
+    ['number', /\b\d{3}\b/y],
+  ],
+};
+const WORD = /[\w$]+|[\s\S]/y;
 
-const codeBlock = (text, label) => `<div class="code-block"><div class="code-bar"><span class="code-label">${esc(label || '')}</span>${iconBtn('copy', 'Copy', 'data-copy-code')}</div><pre><code>${esc(text)}</code></pre></div>`;
+// Returns [[class, text], ...] covering the whole input. Shell strings that hold
+// a JSON body ('{...}') are highlighted as JSON inside their quotes.
+function tokenize(text, lang) {
+  const rules = HL_RULES[lang];
+  if (!rules) return [['', text]];
+  const out = [];
+  let plain = '';
+  const flush = () => { if (plain) out.push(['', plain]); plain = ''; };
+  for (let i = 0; i < text.length;) {
+    let hit;
+    for (const [cls, re] of rules) {
+      re.lastIndex = i;
+      const m = re.exec(text);
+      if (m && m[0]) { hit = [cls, m[0]]; break; }
+    }
+    if (hit) {
+      flush();
+      const [cls, value] = hit;
+      if (lang === 'bash' && cls === 'string' && /^'\s*[[{]/.test(value)) {
+        out.push(['string', "'"], ...tokenize(value.slice(1, -1), 'json'), ['string', "'"]);
+      } else out.push(hit);
+      i += value.length;
+      continue;
+    }
+    WORD.lastIndex = i;
+    const word = WORD.exec(text)[0];
+    plain += word;
+    i += word.length;
+  }
+  flush();
+  return out;
+}
 
-function snippetTabs(items) {
-  return `<div class="snippets">
-    <div class="snippet-tabs" role="tablist">${items.map((s, i) => `<button type="button" role="tab" data-snippet-tab="${i}" aria-selected="${i === 0}">${esc(s.label)}</button>`).join('')}</div>
-    ${items.map((s, i) => `<div role="tabpanel" data-snippet-panel="${i}"${i ? ' hidden' : ''}>${codeBlock(s.code)}</div>`).join('')}
+// Highlighted HTML, one .line span per source line so CSS can number the lines.
+function highlight(text, lang) {
+  const lines = [''];
+  for (const [cls, value] of tokenize(text, lang)) {
+    value.split('\n').forEach((part, i) => {
+      if (i) lines.push('');
+      if (part) lines[lines.length - 1] += cls ? `<span class="tok-${cls}">${esc(part)}</span>` : esc(part);
+    });
+  }
+  return lines.map(l => `<span class="line">${l}</span>`).join('\n');
+}
+
+function detectLang(text) {
+  const t = text.trimStart();
+  if (/^[[{]/.test(t)) return 'json';
+  if (/^(?:import|from) \S/m.test(t) && !/;\s*$/m.test(t)) return 'python';
+  if (/^(?:#|\$ |curl |export |cargo |claude |npm |pip |reseller )/.test(t)) return 'bash';
+  if (/^(?:import |from |const |\/\/)/.test(t)) return /^\/\/|;\s*$/m.test(t) ? 'js' : 'python';
+  return 'text';
+}
+
+const SNIPPET_LANG_KEY = 'reseller.snippet';
+const savedSnippet = () => { try { return localStorage.getItem(SNIPPET_LANG_KEY) || ''; } catch { return ''; } };
+const saveSnippet = label => { try { localStorage.setItem(SNIPPET_LANG_KEY, label); } catch { /* private mode */ } };
+let codeSeq = 0;
+
+const codeDots = '<span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+const codeActions = () => `<div class="code-actions">
+    ${iconBtn('wrap', 'Wrap lines', 'data-code-wrap aria-pressed="false"')}
+    <button type="button" class="code-copy small" data-copy-code>${withIcon('copy', 'Copy')}</button>
   </div>`;
+const codePre = (text, lang) => {
+  const lines = text.split('\n').length;
+  return `<pre class="code-pre${lines > 2 ? ' numbered' : ''}" data-lang="${esc(lang)}" tabindex="0"><code>${highlight(text, lang)}</code></pre>`;
+};
+
+// A single snippet. `opts` may be a label string (older call sites) or
+// { label, lang, cls }. Without a label the bar names the language.
+function codeBlock(text, opts = {}) {
+  const { label = '', lang = detectLang(text), cls = '' } = typeof opts === 'string' ? { label: opts } : opts;
+  return `<div class="code-block${cls ? ` ${cls}` : ''}">
+    <div class="code-bar">${codeDots}<span class="code-label">${esc(label || CODE_LANGS[lang] || lang)}</span>${codeActions()}</div>
+    ${codePre(text, lang)}
+  </div>`;
+}
+
+// The same snippet in several languages: tabs in the bar, one panel each. The
+// last tab a reader chose is remembered and preselected everywhere.
+function snippetTabs(items) {
+  const id = `snip-${++codeSeq}`;
+  const wanted = savedSnippet();
+  const active = Math.max(0, items.findIndex(s => s.label === wanted));
+  return `<div class="code-block snippets">
+    <div class="code-bar">${codeDots}
+      <div class="snippet-tabs" role="tablist" aria-label="Language">${items.map((s, i) => `<button type="button" role="tab" id="${id}-t${i}" aria-controls="${id}-p${i}" data-snippet-tab="${i}" data-snippet-label="${esc(s.label)}" aria-selected="${i === active}" tabindex="${i === active ? 0 : -1}">${esc(s.label)}</button>`).join('')}</div>
+      ${codeActions()}
+    </div>
+    ${items.map((s, i) => `<div role="tabpanel" id="${id}-p${i}" aria-labelledby="${id}-t${i}" data-snippet-panel="${i}"${i === active ? '' : ' hidden'}>${codePre(s.code, s.lang || detectLang(s.code))}</div>`).join('')}
+  </div>`;
+}
+
+function selectSnippet(box, tab) {
+  box.querySelectorAll('[data-snippet-tab]').forEach(t => {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+  });
+  box.querySelectorAll('[data-snippet-panel]').forEach(p => { p.hidden = p.dataset.snippetPanel !== tab.dataset.snippetTab; });
 }
 
 function wireDocs(root) {
   root.querySelectorAll('[data-copy-code]').forEach(button => {
-    button.onclick = () => copyText(button.closest('.code-block').querySelector('code').textContent, 'Snippet').then(ok => ok && flashCopied(button));
+    button.onclick = () => {
+      const block = button.closest('.code-block');
+      const pre = block.querySelector('[data-snippet-panel]:not([hidden]) pre, :scope > pre');
+      copyText(pre.textContent, 'Snippet').then(ok => ok && flashCopied(button));
+    };
+  });
+  root.querySelectorAll('[data-code-wrap]').forEach(button => {
+    button.onclick = () => {
+      const on = button.closest('.code-block').classList.toggle('wrap');
+      button.setAttribute('aria-pressed', String(on));
+      button.dataset.tip = on ? 'Scroll long lines' : 'Wrap lines';
+      button.setAttribute('aria-label', button.dataset.tip);
+    };
   });
   root.querySelectorAll('.snippets').forEach(box => {
     const tabs = [...box.querySelectorAll('[data-snippet-tab]')];
-    tabs.forEach(t => t.onclick = () => {
-      tabs.forEach(o => o.setAttribute('aria-selected', String(o === t)));
-      box.querySelectorAll('[data-snippet-panel]').forEach(p => { p.hidden = p.dataset.snippetPanel !== t.dataset.snippetTab; });
+    tabs.forEach((t, i) => {
+      t.onclick = () => {
+        selectSnippet(box, t);
+        // Keep every snippet group on the page in the same language.
+        saveSnippet(t.dataset.snippetLabel);
+        document.querySelectorAll('.snippets').forEach(other => {
+          if (other === box) return;
+          const match = [...other.querySelectorAll('[data-snippet-tab]')].find(o => o.dataset.snippetLabel === t.dataset.snippetLabel);
+          if (match) selectSnippet(other, match);
+        });
+      };
+      t.onkeydown = e => {
+        const target = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+        if (target === undefined) return;
+        e.preventDefault();
+        const next = tabs[(target + tabs.length) % tabs.length];
+        next.focus();
+        next.click();
+      };
     });
   });
 }
+
+/* API and MCP guidance ----------------------------------------------------------- */
 
 // Example model names for the snippets, chosen by what each model really does.
 // `known` is false when no model list is available: placeholders are then shown.
@@ -1634,13 +1813,13 @@ const freeChatModel = models => (models.find(m => modelKind(m) === 'chat') || {}
 function freeSnippets(model) {
   const base = `${location.origin}/v1`;
   return [
-    { label: 'cURL', code: `curl ${base}/chat/completions \\
+    { label: 'cURL', lang: 'bash', code: `curl ${base}/chat/completions \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${model}",
     "messages": [{"role": "user", "content": "Hello"}]
   }'` },
-    { label: 'Python', code: `# pip install openai
+    { label: 'Python', lang: 'python', code: `# pip install openai
 from openai import OpenAI
 
 # Any placeholder works as the key for free models.
@@ -1650,7 +1829,7 @@ reply = client.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )
 print(reply.choices[0].message.content)` },
-    { label: 'Node', code: `// npm install openai
+    { label: 'Node', lang: 'js', code: `// npm install openai
 import OpenAI from "openai";
 
 // Any placeholder works as the key for free models.
@@ -1660,7 +1839,7 @@ const reply = await client.chat.completions.create({
   messages: [{ role: "user", content: "Hello" }],
 });
 console.log(reply.choices[0].message.content);` },
-    { label: 'Rate headers', code: `curl -i ${base}/chat/completions \\
+    { label: 'Rate headers', lang: 'bash', code: `curl -i ${base}/chat/completions \\
   -H "Content-Type: application/json" \\
   -d '{"model": "${model}", "messages": [{"role": "user", "content": "Hi"}]}'
 
@@ -1676,14 +1855,14 @@ console.log(reply.choices[0].message.content);` },
 function apiSnippets(m = exampleModels()) {
   const base = `${location.origin}/v1`;
   const all = [
-    { label: 'cURL', code: `curl ${base}/chat/completions \\
+    { label: 'cURL', lang: 'bash', code: `curl ${base}/chat/completions \\
   -H "Authorization: Bearer $RESELLER_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${m.chat}",
     "messages": [{"role": "user", "content": "Hello"}]
   }'` },
-    { label: 'Python', code: `# pip install openai
+    { label: 'Python', lang: 'python', code: `# pip install openai
 import os
 from openai import OpenAI
 
@@ -1693,7 +1872,7 @@ reply = client.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )
 print(reply.choices[0].message.content)` },
-    { label: 'Node', code: `// npm install openai
+    { label: 'Node', lang: 'js', code: `// npm install openai
 import OpenAI from "openai";
 
 const client = new OpenAI({ baseURL: "${base}", apiKey: process.env.RESELLER_KEY });
@@ -2382,9 +2561,7 @@ async function landing() {
         </div>
         <ul class="chips" aria-label="Highlights"><li>${ico('check')}OpenAI-compatible</li><li>${ico('check')}No card to start</li><li>${ico('check')}MCP ready</li><li>${ico('check')}Per-request history</li></ul>
       </div>
-      <div class="terminal">
-        <div class="bar">${ico('terminal')}<span>Quick start: cURL</span></div>
-        <pre><span class="accent">curl</span> ${esc(location.origin)}/v1/chat/completions \\
+      <div class="hero-code">${codeBlock(`curl ${location.origin}/v1/chat/completions \\
   -H "Authorization: Bearer $RESELLER_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -2394,8 +2571,7 @@ async function landing() {
       "content": "Build something great."
     }],
     "stream": true
-  }'</pre>
-      </div>
+  }'`, { label: 'Quick start: cURL', lang: 'bash' })}</div>
     </section>
     <section class="home-section" id="how-it-works">
       ${sectionTitle('How it works', 'Your first request in three steps')}
@@ -2633,6 +2809,63 @@ function routingUsage(u = {}) {
 
 /* Views -------------------------------------------------------------------------- */
 
+/* Dashboard widgets ---------------------------------------------------------------
+   Small, decorative companions to the figures on the overview pages. Each one
+   repeats information that is also present as text, so they are hidden from
+   assistive tech or carry a full text label. */
+
+// Values of one field per day for the last `days` days, oldest first.
+const dailyValues = (series, field, days = 30) => dailyTotals(series, days).slice(-days).map(([, v]) => v[field]);
+
+function sparkline(values) {
+  if (values.length < 2 || !values.some(v => v > 0)) return '';
+  const W = 120, H = 30, max = Math.max(...values), step = W / (values.length - 1);
+  const path = values.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)} ${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`).join('');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="spark-area" d="${path}L${W} ${H}L0 ${H}Z"/><path class="spark-line" d="${path}"/></svg>`;
+}
+
+// The last 7 days against the 7 days before, as a badge beside a metric label.
+function trendBadge(values) {
+  const sum = a => a.reduce((t, v) => t + v, 0);
+  const recent = sum(values.slice(-7));
+  const before = sum(values.slice(-14, -7));
+  const title = 'Last 7 days compared with the 7 days before';
+  if (!recent && !before) return '';
+  if (!before) return `<span class="trend up" title="${title}">${ico('trendUp', 12)}New</span>`;
+  const change = (recent - before) / before;
+  const pct = Math.round(Math.abs(change) * 100);
+  if (pct === 0) return `<span class="trend flat" title="${title}">0%</span>`;
+  const dir = change > 0 ? 'up' : 'down';
+  return `<span class="trend ${dir}" title="${title}"><span class="sr-only">${dir === 'up' ? 'Up' : 'Down'} </span>${ico(dir === 'up' ? 'trendUp' : 'trendDown', 12)}${pct > 999 ? '>999' : pct}%</span>`;
+}
+
+// A progress ring for the share of a quota that is left.
+function quotaRing(fraction, label) {
+  const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+  const r = 26, c = 2 * Math.PI * r;
+  const tone = f <= .1 ? ' low' : f <= .25 ? ' mid' : '';
+  return `<svg class="ring${tone}" viewBox="0 0 64 64" width="72" height="72" role="img" aria-label="${esc(label)}"><circle class="ring-track" cx="32" cy="32" r="${r}"/><circle class="ring-value" cx="32" cy="32" r="${r}" stroke-dasharray="${(f * c).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 32 32)"/><text x="32" y="36.5" text-anchor="middle">${Math.round(f * 100)}%</text></svg>`;
+}
+
+// Large shortcut tiles. Each item: [icon, title, text, attributes]; an `href`
+// attribute renders a link, anything else a button (data-go, data-create...).
+const quickActions = items => `<nav class="quick-actions" aria-label="Shortcuts">${items.map(([icon, title, text, attrs]) => {
+  const tag = attrs.startsWith('href=') ? 'a' : 'button';
+  return `<${tag} ${tag === 'button' ? 'type="button" ' : ''}class="quick-action" ${attrs}><span class="step-icon">${ico(icon, 20)}</span><span class="quick-text"><strong>${esc(title)}</strong><span class="hint">${esc(text)}</span></span><span class="quick-go">${ico('chevron')}</span></${tag}>`;
+}).join('')}</nav>`;
+
+// First-run checklist. Items: [done, title, text, action HTML]. Hidden once every
+// step is done.
+function onboarding(steps) {
+  const done = steps.filter(s => s[0]).length;
+  if (done === steps.length) return '';
+  return `<section class="card onboarding" aria-labelledby="onboarding-title">
+    <div class="card-head"><h3 id="onboarding-title">Get started</h3><span class="onboarding-count">${done} of ${steps.length} done</span></div>
+    <progress class="progress" max="${steps.length}" value="${done}" aria-label="Setup progress">${done} of ${steps.length}</progress>
+    <ol class="checklist">${steps.map(([ok, title, text, action]) => `<li class="${ok ? 'done' : ''}"><span class="check-dot" aria-hidden="true">${ok ? ico('check', 14) : ''}</span><div><strong>${esc(title)}</strong><span class="hint">${esc(text)}</span></div>${ok ? '<span class="sr-only">Done</span>' : action || ''}</li>`).join('')}</ol>
+  </section>`;
+}
+
 const views = {
   async overview(signal) {
     if (admin) {
@@ -2643,14 +2876,16 @@ const views = {
         get(endpoint('accounts?sort=usage&dir=desc&limit=5'), signal),
       ]);
       const billed = Number(v.billed_cost_usd);
+      const revenue = dailyValues(u.series, 'cost');
+      const margin = billed > 0 ? Math.max(0, Math.min(100, Number(v.margin_usd) / billed * 100)) : 0;
       const top = (rows, label, link, value) => rows.filter(r => isPositive(value(r))).length
         ? `<ol class="leaderboard">${rows.filter(r => isPositive(value(r))).map(r => `<li><span class="leader-name">${link(r)}</span><span class="num">${esc(usd(value(r)))}</span></li>`).join('')}</ol>`
         : `<p class="hint">No ${label} spent anything in the last 30 days.</p>`;
       return `${pageHead('Overview', 'Platform totals since launch. Charts and rankings cover the last 30 days.', `<button type="button" data-refresh class="ghost small">${withIcon('refresh', 'Refresh')}</button>`)}
         <div class="stats">
-          ${metric('API revenue', usd(v.billed_cost_usd), `${esc(count(v.requests))} requests, ${esc(count(v.tokens))} tokens`, { icon: 'wallet' })}
+          ${metric('API revenue', usd(v.billed_cost_usd), `${esc(count(v.requests))} requests, ${esc(count(v.tokens))} tokens`, { icon: 'wallet', badge: trendBadge(revenue), extra: sparkline(revenue) })}
           ${metric('Upstream cost', usd(v.upstream_cost_usd), 'Paid to model providers', { icon: 'zap' })}
-          ${metric('Gross margin', usd(v.margin_usd), `${percent(Number(v.margin_usd), billed)} of revenue`, { icon: 'chart' })}
+          ${metric('Gross margin', usd(v.margin_usd), `${percent(Number(v.margin_usd), billed)} of revenue`, { icon: 'chart', extra: billed > 0 ? `<meter class="meter" min="0" max="100" low="15" high="40" optimum="100" value="${margin.toFixed(1)}" aria-label="Margin share of revenue">${margin.toFixed(0)}%</meter>` : '' })}
           ${metric('Outstanding credit', usd(v.outstanding_usd), isPositive(v.suspended_credit_usd) ? `Spendable by active accounts. ${esc(usd(v.suspended_credit_usd))} more is held by suspended accounts.` : 'Unexpired usage active accounts can spend', { icon: 'card' })}
         </div>
         <div class="card">
@@ -2683,21 +2918,37 @@ const views = {
     const sub = a.subscription;
     const t = seriesTotals(u.series);
     const empty = !isPositive(a.balance_usd);
-    return `<div class="banner${empty ? ' warn' : ''}">
-        <div>
+    const daily = dailyValues(u.series, t.cost > 0 ? 'cost' : 'requests');
+    const quota = Number(sub?.monthly_quota_usd);
+    const ring = sub && quota > 0 ? quotaRing(Number(sub.quota_remaining_usd) / quota, `${Math.round(Math.max(0, Number(sub.quota_remaining_usd)) / quota * 100)}% of this month's quota left`) : '';
+    const used = r.requests.length > 0 || isPositive(a.billed_usd);
+    const funded = Boolean(sub) || isPositive(a.topup_remaining_usd) || isPositive(a.balance_usd);
+    return `${onboarding([
+        [true, 'Create an API key', 'Done. Create one key per app so you can rotate them separately.'],
+        [funded, 'Add usage', 'Choose a plan or a top-up. Paid models need a balance.', goButton('Add usage', 'billing', { sub: 'add' }, 'primary small')],
+        [used, 'Make your first request', 'Copy a snippet from Connect and run it with your key.', goButton('Open Connect', 'connect', {}, 'small')],
+      ])}
+      <div class="banner hero-banner${empty ? ' warn' : ''}">
+        <div class="banner-main">${ring}<div>
           <div class="label">${ico('zap', 14)}Requests left</div>
           <div class="metric">${esc(requestsText(a.balance_usd))}</div>
           <div class="hint">${isPositive(a.debt_usd) ? `Outstanding debt ${esc(usd(a.debt_usd))} settles from the next top-up.` : empty ? 'API calls are refused until you get a plan or top-up.' : `${esc([isPositive(a.quota_remaining_usd) && `${approx(a.quota_remaining_usd)} from this month's quota`, isPositive(a.topup_remaining_usd) && `${approx(a.topup_remaining_usd)} from top-ups`].filter(Boolean).join(' and ') || 'Available')}, shared by every key. Balance ${esc(usd(a.balance_usd))}.`}</div>
-        </div>
+        </div></div>
         <div class="actions">${goButton('Add usage', 'billing', { sub: 'add' }, empty ? 'primary' : 'ghost')}<button type="button" class="${empty ? 'ghost' : 'primary'}" data-create>${withIcon('plus', 'Create key')}</button></div>
       </div>
       <div class="stats">
         ${metric('Spent, all time', usd(a.billed_usd), 'Across all keys', { icon: 'wallet' })}
-        ${metric('Last 30 days', usd(t.cost), esc(`${plural(t.requests, 'request')}, ${count(t.tokens)} tokens`), { icon: 'chart' })}
+        ${metric('Last 30 days', usd(t.cost), esc(`${plural(t.requests, 'request')}, ${count(t.tokens)} tokens`), { icon: 'chart', badge: trendBadge(daily), extra: sparkline(daily) })}
         ${metric('Plan', sub ? sub.plan_name || sub.plan_code : 'None', sub ? `${esc(approx(sub.quota_remaining_usd))} of ${esc(approx(sub.monthly_quota_usd))} requests left${sub.quota_resets_at ? `, resets ${esc(date(sub.quota_resets_at))}` : ''}` : 'No active plan', { icon: 'tag' })}
         ${metric('Top-up requests', requestsText(a.topup_remaining_usd), 'Never expire, used after the quota', { icon: 'infinity' })}
       </div>
       ${estimateNote()}
+      ${quickActions([
+        ['key', 'Create a key', 'One per app or agent', 'data-create'],
+        ['card', 'Add usage', 'Plans and top-ups', `data-go="billing" data-go-params="sub=add"`],
+        ['link', 'Connect', 'Snippets, MCP, and models', 'data-go="connect" data-go-params=""'],
+        ['book', 'Read the docs', 'Endpoints, errors, limits', 'href="/docs/"'],
+      ])}
       <div class="card">
         <div class="card-head"><h3>Your usage</h3>${goButton('Usage details', 'usage')}</div>
         ${chart(u.series)}

@@ -227,6 +227,8 @@ enum Upload {
 struct UploadCounter {
     bytes: Arc<AtomicI64>,
     too_large: Arc<AtomicBool>,
+    /// The client's own upload failed (disconnect, reset) mid-stream.
+    client_aborted: Arc<AtomicBool>,
     rejection: Arc<Mutex<Option<Error>>>,
 }
 
@@ -248,6 +250,23 @@ impl UploadCounter {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert(error);
         std::io::Error::other(message)
+    }
+
+    /// Records that reading the client's body failed and returns the error
+    /// that aborts the upstream upload.
+    fn client_failed(
+        &self,
+        error: impl std::error::Error + Send + Sync + 'static,
+    ) -> std::io::Error {
+        self.client_aborted.store(true, Ordering::Relaxed);
+        std::io::Error::other(error)
+    }
+
+    /// Whether the upload stopped because of the client (too large, aborted,
+    /// or rejected), not because of the route. Such attempts say nothing about
+    /// the route's health and are not retried elsewhere.
+    fn client_caused(&self) -> bool {
+        self.too_large.load(Ordering::Relaxed) || self.client_aborted.load(Ordering::Relaxed)
     }
 
     /// Counts `len` more uploaded bytes. False when that exceeds `max`.
@@ -654,7 +673,9 @@ impl Exchange {
             let latency = started.elapsed();
             // The upload may have aborted itself.
             if let Some(error) = counter.take_rejection() {
-                permit.finish(Outcome::Failure, &Hints::default());
+                // The client's upload was refused (a model part for another
+                // model, a malformed form, too large): not the route's fault.
+                permit.finish(Outcome::Final, &Hints::default());
                 meter.attempt(&route.provider, &route.model, 0, latency);
                 meter.bytes_in = counter.bytes.load(Ordering::Relaxed);
                 meter.fail(error.status, &error.to_string());
@@ -724,12 +745,18 @@ impl Exchange {
                     break Finished::Failed(failed.take().expect("a failure was kept"));
                 }
                 Err(e) => {
-                    permit.finish(Outcome::Failure, &Hints::default());
+                    let client_caused = counter.client_caused();
+                    let outcome = if client_caused {
+                        Outcome::Final
+                    } else {
+                        Outcome::Failure
+                    };
+                    permit.finish(outcome, &Hints::default());
                     meter.attempt(&route.provider, &route.model, 0, latency);
                     let error = Failed::Transport {
                         timeout: e.is_timeout(),
                     };
-                    if counter.too_large.load(Ordering::Relaxed) {
+                    if client_caused {
                         break Finished::Failed(error);
                     }
                     Failed::keep(&mut failed, error);
@@ -1241,7 +1268,7 @@ async fn prepare(
         let mut source = body.into_data_stream();
         let upload = async_stream::stream! {
             while let Some(chunk) = source.next().await {
-                let chunk = chunk.map_err(std::io::Error::other)?;
+                let chunk = chunk.map_err(|e| counter.client_failed(e))?;
                 if !counter.add(chunk.len(), max) {
                     yield Err(std::io::Error::other("upload exceeds limit"));
                     return;
@@ -1372,7 +1399,7 @@ impl PendingUpload {
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
                     Err(e) => {
-                        yield Err(std::io::Error::other(e));
+                        yield Err(counter.client_failed(e));
                         return;
                     }
                 };
