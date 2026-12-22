@@ -1,16 +1,17 @@
 //! WebSocket relay for realtime APIs (`/v1/realtime?model=<name>`).
 use super::{
-    Kind,
+    Kind, charge_tokens,
+    headers::upstream_headers,
     inspect::{RealtimeEvent, realtime_event},
-    models, rate_headers, target, unavailable, upstream_headers,
+    models, rate_headers, settle, target, unavailable,
 };
 use crate::{
     App,
-    config::Config,
+    config::{Config, Model, Provider},
     error::{Error, Result},
     identity::Caller,
     meter::{Meter, RequestMeta, Usage},
-    router::{Outcome, Permit, free::Admission, hints::Hints},
+    router::{Outcome, Permit, Picked, free::Admission, hints::Hints},
 };
 use axum::{
     body::Body,
@@ -18,7 +19,7 @@ use axum::{
         FromRequestParts,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderValue, Request, Response, StatusCode, header},
+    http::{HeaderValue, Request, Response, StatusCode, header, request},
     response::IntoResponse,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -28,7 +29,10 @@ use std::{
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message as UpstreamMessage, client::IntoClientRequest},
+    tungstenite::{
+        Message as UpstreamMessage, client::IntoClientRequest,
+        handshake::client::Request as ClientRequest,
+    },
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -101,29 +105,97 @@ pub(super) async fn relay(
     )
     .await
     .map_err(|e| rate_headers(e, free.as_ref()))?;
-    let picked = match app.router.pick(&config, model, &[], false) {
-        Ok(picked) => picked,
-        Err(wait) => {
-            return Err(settle_failure(
-                meter,
-                rate_headers(unavailable(wait), free.as_ref()),
-                "no route available",
-            )
-            .await);
+    let accepted = async {
+        let upstream = connect(&app, &config, model, &parts, &mut meter).await?;
+        let upgrade = WebSocketUpgrade::from_request_parts(&mut parts, &app)
+            .await
+            .map_err(|_| Error::bad("Invalid WebSocket upgrade"))?
+            .max_message_size(MAX_MESSAGE_BYTES);
+        Ok::<_, Error>((upstream, upgrade))
+    }
+    .await;
+    let (upstream, mut upgrade) = match accepted {
+        Ok(accepted) => accepted,
+        Err(error) => {
+            meter.fail(error.status, &error.message);
+            settle(meter).await;
+            return Err(rate_headers(error, free.as_ref()));
         }
     };
-    let route = &model.routes[picked.index];
-    let mut permit = picked.permit;
-    let Some(provider) = config.provider(&route.provider) else {
-        return Err(settle_failure(
-            meter,
-            Error::internal("unknown provider"),
-            "no route available",
-        )
-        .await);
+    if let Some(protocol) = &upstream.protocol {
+        upgrade = upgrade.protocols([protocol.clone()]);
+    }
+    Ok(upgrade
+        .on_upgrade(move |down| session(down, upstream, meter, free))
+        .into_response())
+}
+
+/// An established upstream session.
+struct Upstream {
+    socket: UpstreamSocket,
+    /// The subprotocol the upstream selected.
+    protocol: Option<String>,
+    permit: Permit,
+    /// Longest the session may last.
+    limit: Duration,
+}
+
+/// Picks a route of `model` and opens the upstream session on it.
+async fn connect(
+    app: &App,
+    config: &Config,
+    model: &Model,
+    client: &request::Parts,
+    meter: &mut Meter,
+) -> Result<Upstream> {
+    let Picked { index, mut permit } = app
+        .router
+        .pick(config, model, &[], false)
+        .map_err(unavailable)?;
+    let route = &model.routes[index];
+    let provider = config
+        .provider(&route.provider)
+        .ok_or_else(|| Error::internal(format!("unknown provider {}", route.provider)))?;
+    let request = handshake(client, provider, &route.model)?;
+    let started = Instant::now();
+    let connected = tokio::time::timeout(CONNECT_TIMEOUT, connect_async(request)).await;
+    let latency = started.elapsed();
+    let failure = match connected {
+        Ok(Ok((socket, response))) => {
+            permit.finish(Outcome::Success, &Hints::default());
+            meter.attempt(
+                &route.provider,
+                &route.model,
+                response.status().as_u16(),
+                latency,
+            );
+            return Ok(Upstream {
+                socket,
+                protocol: response
+                    .headers()
+                    .get(header::SEC_WEBSOCKET_PROTOCOL)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned),
+                permit,
+                limit: provider.timeout(config.upstream_timeout_seconds),
+            });
+        }
+        Ok(Err(_)) => (StatusCode::BAD_GATEWAY, "WebSocket connection failed"),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            "WebSocket connection timed out",
+        ),
     };
-    let mut url = target(&provider.base_url, &path, parts.uri.query())?;
-    set_model(&mut url, &route.model);
+    permit.finish(Outcome::Failure, &Hints::default());
+    meter.attempt(&route.provider, &route.model, 0, latency);
+    let (status, message) = failure;
+    Err(Error::new(status, "upstream_error", message))
+}
+
+/// The upgrade request sent to `provider` for the client's request.
+fn handshake(client: &request::Parts, provider: &Provider, model: &str) -> Result<ClientRequest> {
+    let mut url = target(&provider.base_url, client.uri.path(), client.uri.query())?;
+    set_model(&mut url, model);
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)
         .map_err(|()| Error::bad("Invalid WebSocket URL"))?;
@@ -131,89 +203,21 @@ pub(super) async fn relay(
         .as_str()
         .into_client_request()
         .map_err(Error::internal)?;
-    request
-        .headers_mut()
-        .extend(upstream_headers(&parts.headers, provider));
+    let headers = request.headers_mut();
+    headers.extend(upstream_headers(&client.headers, provider));
+    // A provider without a key (a local server) gets no credential.
     if !provider.api_key.is_empty() {
-        request.headers_mut().insert(
+        headers.insert(
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Bearer {}", provider.api_key))
                 .map_err(Error::internal)?,
         );
     }
     // Offer the client's subprotocols. Accept only the one upstream selects.
-    if let Some(v) = parts.headers.get(header::SEC_WEBSOCKET_PROTOCOL) {
-        request
-            .headers_mut()
-            .insert(header::SEC_WEBSOCKET_PROTOCOL, v.clone());
+    if let Some(v) = client.headers.get(header::SEC_WEBSOCKET_PROTOCOL) {
+        headers.insert(header::SEC_WEBSOCKET_PROTOCOL, v.clone());
     }
-    let started = Instant::now();
-    let connected = tokio::time::timeout(CONNECT_TIMEOUT, connect_async(request)).await;
-    let (up, response) = match connected {
-        Ok(Ok(pair)) => {
-            permit.finish(Outcome::Success, &Hints::default());
-            meter.attempt(&route.provider, &route.model, 101, started.elapsed());
-            pair
-        }
-        Ok(Err(_)) => {
-            permit.finish(Outcome::Failure, &Hints::default());
-            meter.attempt(&route.provider, &route.model, 0, started.elapsed());
-            return Err(settle_failure(
-                meter,
-                rate_headers(
-                    Error::new(
-                        StatusCode::BAD_GATEWAY,
-                        "upstream_error",
-                        "WebSocket connection failed",
-                    ),
-                    free.as_ref(),
-                ),
-                "WebSocket connection failed",
-            )
-            .await);
-        }
-        Err(_) => {
-            permit.finish(Outcome::Failure, &Hints::default());
-            meter.attempt(&route.provider, &route.model, 0, started.elapsed());
-            return Err(settle_failure(
-                meter,
-                rate_headers(
-                    Error::new(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "upstream_error",
-                        "WebSocket connection timed out",
-                    ),
-                    free.as_ref(),
-                ),
-                "WebSocket connection timed out",
-            )
-            .await);
-        }
-    };
-    let mut upgrade = WebSocketUpgrade::from_request_parts(&mut parts, &app)
-        .await
-        .map_err(|_| Error::bad("Invalid WebSocket upgrade"))?
-        .max_message_size(MAX_MESSAGE_BYTES);
-    if let Some(protocol) = response
-        .headers()
-        .get(header::SEC_WEBSOCKET_PROTOCOL)
-        .and_then(|v| v.to_str().ok())
-    {
-        upgrade = upgrade.protocols([protocol.to_owned()]);
-    }
-    let session_limit = provider.timeout(config.upstream_timeout_seconds);
-    Ok(upgrade
-        .on_upgrade(move |down| session(down, up, meter, session_limit, permit, free))
-        .into_response())
-}
-
-/// Settles a request that never got a session and returns its error.
-async fn settle_failure(mut meter: Meter, error: Error, message: &str) -> Error {
-    meter.fail(error.status, message);
-    if let Err(e) = meter.finish().await {
-        tracing::error!(error = %e, "WebSocket settlement failed");
-    }
-    error
+    Ok(request)
 }
 
 /// Responses the upstream has started but not yet finished, and the usage
@@ -233,19 +237,18 @@ fn observe_event(meter: &mut Meter, pending: &mut i64, text: &str) {
 
 /// Relays frames both ways until either side closes or the session limit
 /// elapses, metering bytes and realtime usage.
-async fn session(
-    down: WebSocket,
-    up: UpstreamSocket,
-    mut meter: Meter,
-    limit: Duration,
-    permit: Permit,
-    free: Option<Admission>,
-) {
+async fn session(down: WebSocket, upstream: Upstream, mut meter: Meter, free: Option<Admission>) {
+    let Upstream {
+        socket,
+        permit,
+        limit,
+        ..
+    } = upstream;
     meter.status = StatusCode::SWITCHING_PROTOCOLS.as_u16();
     // An established session counts as a successful request.
     meter.success = true;
     let (mut down_tx, mut down_rx) = down.split();
-    let (mut up_tx, mut up_rx) = up.split();
+    let (mut up_tx, mut up_rx) = socket.split();
     let mut pending = 0i64;
     let mut client_left = false;
     let relay = async {
@@ -317,14 +320,8 @@ async fn session(
     }
     let _ = down_tx.close().await;
     let _ = up_tx.close().await;
-    let tokens = u64::try_from(meter.usage.total).unwrap_or(0);
-    permit.charge_tokens(tokens);
-    if let Some(free) = &free {
-        free.guard.charge_tokens(tokens);
-    }
-    if let Err(e) = meter.finish().await {
-        tracing::error!(error = %e, "WebSocket settlement failed");
-    }
+    charge_tokens(&meter, &permit, free.as_ref());
+    settle(meter).await;
 }
 
 #[cfg(test)]

@@ -150,8 +150,9 @@ pub async fn record_redeem_failure(app: &App, account: &str, ip: &str) {
 /// Charges one OAuth client registration to `ip`, or fails with a retry hint.
 /// Registration is public, so each address gets a small hourly budget.
 pub async fn oauth_register(app: &App, ip: &str) -> Result<()> {
+    let limit = app.config().await.rate_limits.oauth_registrations_per_hour;
     app.limiter
-        .acquire(&format!("oauthreg:{ip}"), 30, HOUR)
+        .acquire(&format!("oauthreg:{ip}"), limit, HOUR)
         .map_err(|wait| {
             Error::too_many(
                 "oauth_registration_rate_limited",

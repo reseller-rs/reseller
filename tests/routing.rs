@@ -1793,3 +1793,45 @@ async fn a_fallback_route_stays_idle_while_other_routes_serve() {
     }
     assert!(c.validate().is_err());
 }
+
+/// A streamed body can be sent once, so a failed upload is never followed by
+/// an empty request to another route.
+#[tokio::test]
+async fn a_failed_upload_is_not_sent_to_another_fallback_route() {
+    let mut t = Test::new(|_| {}).await;
+    let (down, broken, other) = (Up::new(200), Up::new(500), Up::new(200));
+    t.upstream("down", &down).await;
+    t.upstream("broken", &broken).await;
+    t.upstream("other", &other).await;
+    t.model(
+        "ears",
+        Tier::Free,
+        Strategy::Ordered,
+        &[("down", "x"), ("broken", "x"), ("other", "x")],
+    )
+    .await;
+    {
+        let mut c = t.app.config_mut().await;
+        c.providers
+            .iter_mut()
+            .find(|p| p.id == "down")
+            .unwrap()
+            .enabled = false;
+        c.models[0].capability = Some(Capability::Transcription);
+        c.models[0].routes[1].fallback = true;
+        c.models[0].routes[2].fallback = true;
+    }
+    let mut req = Request::post("/v1/audio/transcriptions")
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(Body::from(
+            "--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nears\r\n--b--\r\n",
+        ))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(
+        format!("{IP}:9000").parse::<SocketAddr>().unwrap(),
+    ));
+    let router = reseller::web::router(t.app.clone()).await;
+    let r = router.oneshot(req).await.unwrap();
+    assert_eq!(r.status(), 500);
+    assert_eq!((broken.hits(), other.hits()), (1, 0));
+}

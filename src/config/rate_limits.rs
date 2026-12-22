@@ -20,6 +20,8 @@ pub struct RateLimits {
     pub redeem_failures_per_hour: u32,
     /// Signup challenges per client IP per minute.
     pub challenges_per_minute: u32,
+    /// OAuth client registrations per client IP per hour.
+    pub oauth_registrations_per_hour: u32,
     /// Hours after signup during which an account's daily spending is
     /// capped by `new_account_daily_spend_pct`. 0 disables the cap.
     pub new_account_hours: u32,
@@ -38,6 +40,7 @@ impl Default for RateLimits {
             checkouts_per_hour: 10,
             redeem_failures_per_hour: 10,
             challenges_per_minute: 10,
+            oauth_registrations_per_hour: 30,
             new_account_hours: 48,
             new_account_daily_spend_pct: "20".into(),
         }

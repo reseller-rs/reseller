@@ -1778,7 +1778,14 @@ async fn docs_page_is_served() {
     for path in ["/docs", "/docs/"] {
         let (s, _, body) = t.page(path).await;
         assert_eq!(s, 200);
-        assert!(body.contains("/assets/app.js"));
+        assert!(body.contains("<script type=\"module\" src=\"/assets/app/main.js\">"));
+        assert!(body.contains("<link rel=\"modulepreload\" href=\"/assets/app/docs.js\">"));
+        assert!(!body.contains("{{"), "unrendered placeholder");
+    }
+    for module in ["main.js", "docs.js"] {
+        let (s, h, _) = t.page(&format!("/assets/app/{module}")).await;
+        assert_eq!(s, 200);
+        assert_eq!(h["content-type"], "text/javascript; charset=utf-8");
     }
 }
 

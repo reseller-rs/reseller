@@ -12,7 +12,8 @@
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/theme.css">
   <script type="application/json" id="branding">{{branding_json}}</script>
-  <script src="/assets/app.js" defer></script>
+  {{module_preloads}}
+  <script type="module" src="/assets/app/main.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>

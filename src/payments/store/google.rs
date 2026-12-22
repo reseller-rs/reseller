@@ -28,6 +28,8 @@ use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 use std::{collections::HashMap, time::Duration};
 
 /// OAuth scope of the Play Developer API.
+/// Path of the real-time developer notification (Pub/Sub push) endpoint.
+pub const WEBHOOK_PATH: &str = "/webhooks/google";
 const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
 /// Token endpoint used when the service account key names none.
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
@@ -134,7 +136,7 @@ async fn signing_key(app: &App, config: &Config, kid: &str) -> Result<(Vec<u8>, 
 /// The audience the push token must name.
 fn expected_audience(config: &Config) -> String {
     match config.google.pubsub_audience.as_str() {
-        "" => format!("{}/webhooks/google", config.public_base()),
+        "" => format!("{}{WEBHOOK_PATH}", config.public_base()),
         audience => audience.to_owned(),
     }
 }

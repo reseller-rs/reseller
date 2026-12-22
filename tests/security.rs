@@ -62,6 +62,7 @@ impl Test {
                 checkouts_per_hour: 0,
                 redeem_failures_per_hour: 0,
                 challenges_per_minute: 0,
+                oauth_registrations_per_hour: 0,
                 new_account_hours: 0,
                 new_account_daily_spend_pct: "0".into(),
             },

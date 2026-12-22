@@ -2,45 +2,57 @@
   <img src="assets/logo.png" width="96" height="96" alt="reseller logo">
 </p>
 
-# reseller
+<h1 align="center">reseller</h1>
 
-**Your API. Your pricing. One binary.**
+<p align="center"><strong>Your API. Your pricing. One binary.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/reseller-rs/reseller/actions/workflows/ci.yml"><img src="https://github.com/reseller-rs/reseller/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://crates.io/crates/reseller"><img src="https://img.shields.io/crates/v/reseller" alt="Latest version on crates.io"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/rust-1.98%2B-orange" alt="Rust 1.98 or newer"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="docs/routing.md">Routing guide</a> ·
+  <a href="docs/mcp.md">MCP guide</a> ·
+  <a href="#admin-api">Admin API</a>
+</p>
 
 reseller is a self-hosted, OpenAI-compatible API reseller written in Rust. Point it at your upstream model providers, then sell access as subscriptions with a monthly usage quota plus top-ups. It proxies language, speech, transcription, and image requests, issues customer keys, meters every request, and serves a white-label web workspace from the same binary.
 
+![Apps, AI agents, and browsers connect to one reseller binary, which authenticates, admits, routes, and meters each request and forwards it to one of several upstream providers](docs/images/architecture.svg)
+
 ## Features
 
-- **Proxy:** streaming JSON, SSE, audio, multipart uploads, and WebSocket (realtime) transport.
-- **Providers and routing:** any number of OpenAI-compatible upstream providers, a public model catalog with several routes per model, per-route and per-provider budgets, balanced or ordered selection, automatic failover, circuit breakers, and cooldowns learned from upstream rate-limit hints. See [docs/routing.md](docs/routing.md).
-- **Free tier without a key:** models marked `tier = "free"` work with no credential, are never billed, and are rate limited per client (IPv4 address or IPv6 /64). Over-limit requests fail at once with `429` or `503` and exact retry hints. Paid models need a key and a balance.
-- **MCP for AI agents:** a remote `POST /mcp` endpoint with OAuth 2.1 sign-in (add the URL in Claude, ChatGPT, Cursor, or VS Code) and a local `reseller mcp` stdio bridge. Agents can generate content and manage their account. See [docs/mcp.md](docs/mcp.md).
-- **Signup and abuse control:** proof-of-work signup (ALTCHA-compatible), a signup cooldown and global hourly cap, rotation limits, free-tier limits that extra accounts cannot multiply, and an auth-failure lockout.
-- **Accounts and keys:** self-service accounts, shared balances, key rotation, model allowlists, and per-key usage limits.
-- **Accurate metering:** integer micro-USD accounting with cached-input, per-character, per-image, per-second, and flat per-request prices. Per-request holds stop concurrent requests from overdrawing a balance or limit. Monthly quota and top-up lots, markup overrides, and debt tracking are included.
-- **Payments:** subscriptions with a monthly quota, non-expiring top-ups, single-use redeem codes, Stripe Checkout, Payroof crypto payments (stablecoins and native coins on EVM chains), and native App Store (StoreKit 2) and Google Play purchases with verified, idempotent webhooks and refund-abuse protection.
-- **White-label branding:** name, copy, logo, favicon, colours, custom CSS, and an optional theme directory.
-- **Dashboards:** responsive customer and administrator consoles with linked accounts, keys, and requests, lifetime and 30-day spend rankings, usage charts, a public developer docs page at `/docs/`, and a live statistics API.
-- **Storage and packaging:** SQLite in WAL mode. No external database or frontend build is required. The Docker image is non-root and built for AMD64 and ARM64.
+| Area | What you get |
+|---|---|
+| **Proxy** | Streaming JSON, SSE, audio, multipart uploads, and WebSocket (realtime) transport |
+| **[Routing](docs/routing.md)** | Any number of OpenAI-compatible providers, several routes per model, budgets per route and provider, balanced or ordered selection, failover, circuit breakers, and cooldowns learned from upstream hints |
+| **[Free tier](#free-tier)** | Models marked `tier = "free"` work without a key, are never billed, and are rate limited per client. Over-limit requests fail at once with exact retry hints. |
+| **[MCP](#mcp)** | A remote `POST /mcp` endpoint with OAuth 2.1 sign-in (Claude, ChatGPT, Cursor, VS Code) and a local `reseller mcp` stdio bridge |
+| **[Abuse control](#security-model)** | Proof-of-work signup (ALTCHA-compatible), signup cooldown and hourly cap, rotation limits, and an auth-failure lockout |
+| **[Accounts and keys](#customer-api)** | Self-service accounts, shared balances, key rotation, model allowlists, and per-key usage limits |
+| **[Metering](#pricing-and-metering)** | Integer micro-USD accounting, prices per token, character, image, second, and request, holds that stop concurrent requests from overdrawing, markup overrides, and debt tracking |
+| **[Payments](#payments)** | Stripe Checkout, Payroof crypto payments, App Store and Google Play purchases, redeem codes, idempotent webhooks, and refund protection |
+| **[White label](#branding-and-themes)** | Name, copy, logo, favicon, colours, custom CSS, and an optional theme directory |
+| **Dashboards** | Customer and administrator consoles, usage charts, a public docs page at `/docs/`, and a live statistics API |
+| **Packaging** | SQLite in WAL mode, no external database, no frontend build, and a non-root Docker image for AMD64 and ARM64 |
 
 ## Contents
 
-- [Screenshot](#screenshot)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [Pricing and metering](#pricing-and-metering)
-- [Security model](#security-model)
-- [Customer API](#customer-api)
-- [Proxying](#proxying)
-- [Free tier](#free-tier)
-- [Routing guide](docs/routing.md) (architecture, free providers, capacity planning)
-- [MCP](#mcp)
-- [Admin API](#admin-api)
-- [CLI reference](#cli-reference)
-- [Branding and themes](#branding-and-themes)
-- [Payments](#payments)
-- [Operations](#operations)
-- [Development](#development)
-- [License](#license)
+| I want to... | Read |
+|---|---|
+| Run it | [Quick start](#quick-start) · [Configuration](#configuration) · [CLI reference](#cli-reference) |
+| Set prices and get paid | [Pricing and metering](#pricing-and-metering) · [Payments](#payments) |
+| Connect providers | [Providers, models, and routing](#providers-models-and-routing) · [Proxying](#proxying) · [Routing guide](docs/routing.md) |
+| Offer free access | [Free tier](#free-tier) · [Capacity planning](docs/routing.md#capacity-planning) |
+| Call the API | [Customer API](#customer-api) · [Admin API](#admin-api) · [Proxy errors](#proxy-errors) |
+| Connect AI agents | [MCP](#mcp) · [MCP guide](docs/mcp.md) |
+| Keep it safe and running | [Security model](#security-model) · [Behind a proxy](#behind-a-proxy) · [Operations](#operations) |
+| Make it yours | [Branding and themes](#branding-and-themes) · [Development](#development) |
 
 ## Screenshot
 
@@ -50,14 +62,20 @@ Landing page with the quick-start snippet, self-service API key with proof-of-wo
 
 ## Quick start
 
-Building from source requires **Rust 1.98 or newer**. The default database is `.reseller/reseller.db` relative to the working directory.
+| Option | Best for | You need |
+|---|---|---|
+| [Cargo](#option-1-cargo) | Trying it locally, development | Rust 1.98 or newer |
+| [Docker](#option-2-docker) | One server, one container | Docker |
+| [Docker Compose](#option-3-docker-compose) | A server you keep, with a settings file | Docker with Compose |
+
+The default database is `.reseller/reseller.db` relative to the working directory.
 
 ### Option 1: Cargo
 
-1. Install the binary from this checkout. Once the first release is on crates.io, you can use `cargo install reseller --locked` instead.
+1. Install the binary. In a checkout of this repository, use `cargo install --path . --locked` instead.
 
    ```sh
-   cargo install --path . --locked
+   cargo install reseller --locked
    ```
 
 2. Write a starter configuration file.
@@ -116,7 +134,10 @@ To build locally instead, run `docker build -t reseller:local .`.
    docker compose up -d
    ```
 
-Pin a release tag instead of `latest` to keep deployments reproducible. Compose passes only the bootstrap variables. For several providers, free models, or routing limits, mount a settings file and set `RESELLER_CONFIG` (see the comments in `compose.yaml`), or edit the settings in the admin console after the first start.
+> [!TIP]
+> Pin a release tag instead of `latest` to keep deployments reproducible.
+
+Compose passes only the bootstrap variables. For several providers, free models, or routing limits, mount a settings file and set `RESELLER_CONFIG` (see the comments in `compose.yaml`), or edit the settings in the admin console after the first start.
 
 ### Try a free model without a key
 
@@ -187,7 +208,8 @@ The defaults assume `localhost` and port `56787`.
 
 ### Admin token
 
-If no `ADMIN_TOKEN` is supplied, the first start generates one and prints it. Save it. You need it to sign in to the administrator console.
+> [!IMPORTANT]
+> If no `ADMIN_TOKEN` is supplied, the first start generates one and prints it. Save it. You need it to sign in to the administrator console.
 
 - Run `reseller token` to print a random administrator token.
 - Run `reseller reset-admin` to replace the stored token. Stop the server first.
@@ -199,12 +221,29 @@ If no `ADMIN_TOKEN` is supplied, the first start generates one and prints it. Sa
 
 ### How settings are stored
 
+```text
+        FIRST START ONLY                          EVERY START
+
+ ┌───────────────────────┐
+ │ reseller.toml         │──┐
+ └───────────────────────┘  │   ┌────────────┐      ┌────────────────┐
+                            ├──▶│   SQLite   │─────▶│ running server │
+ ┌───────────────────────┐  │   │  settings  │      └────────────────┘
+ │ bootstrap environment │──┘   └────────────┘
+ │ (wins over the file)  │            ▲
+ └───────────────────────┘            │
+                          Admin > Settings (any time)
+                          reseller config import (server stopped)
+```
+
 - On **first start only**, the TOML file and the bootstrap environment variables seed SQLite. The file is not read again once the database holds settings.
 - Afterwards, **Admin > Settings** is authoritative. To manage settings as a file, use `reseller config export` and `reseller config import` with the server stopped.
 - Environment and file edits do not override an existing database.
 - CORS changes take effect after a restart. Other settings apply to new requests.
 - Secrets are redacted in API responses. A blank secret field keeps the current value.
-- Changing `key_pepper` invalidates all customer credentials, unredeemed codes, and outstanding signup challenges.
+
+> [!WARNING]
+> Changing `key_pepper` invalidates all customer credentials, unredeemed codes, and outstanding signup challenges.
 
 ### Sections at a glance
 
@@ -221,7 +260,7 @@ Defaults appear in parentheses.
 | `[prices.<model>]` | Upstream prices in USD (see [Pricing and metering](#pricing-and-metering)) |
 | `[signup]` | Anonymous signup: `enabled` (`true`), `cooldown_seconds` (30, 0 turns it off), `global_hourly_limit` (100, 0 turns it off), `pow_max_number` (100000, 0 disables proof of work, max 10000000), `pow_ttl_seconds` (300, 10 to 86400), `adaptive_pow` (`true`), `pow_max_number_ceiling` (1000000, from `pow_max_number` to 10000000), and `adaptive_pow_reset_minutes` (30, 1 to 1440). New accounts start with no credit. |
 | `[keys]` | `max_per_account` (10 active keys, must be above 0), `max_new_per_day` (20 created or rotated per account in a rolling 24 hours, 0 turns it off), `rotate_cooldown_seconds` (300, 0 turns it off, max 86400), and `[keys.default_limits]` (`rpm`, `requests`, `tokens`, `spend`, `max_children`, `allowed_models`, copied onto each new account's first key, child keys inherit their parent's limits) |
-| `[rate_limits]` | `management_per_minute` (120), `auth_failures_per_hour` (20), `max_concurrent_requests` (8), `checkouts_per_hour` (10), `redeem_failures_per_hour` (10), `challenges_per_minute` (10), `new_account_hours` (48) and `new_account_daily_spend_pct` (`"20"`): the new-account spending cap (see [Refund protection](#refund-protection)). 0 disables each one. |
+| `[rate_limits]` | `management_per_minute` (120), `auth_failures_per_hour` (20), `max_concurrent_requests` (8), `checkouts_per_hour` (10), `redeem_failures_per_hour` (10), `challenges_per_minute` (10), `oauth_registrations_per_hour` (30), `new_account_hours` (48) and `new_account_daily_spend_pct` (`"20"`): the new-account spending cap (see [Refund protection](#refund-protection)). 0 disables each one. |
 | `[reasoning]` | `free_effort` (`"low"`, the cap for requests to free models) and `[reasoning.models."<upstream model>"]` with `efforts` and `default` (see [Reasoning effort](#reasoning-effort)) |
 | `[billing]` | `request_estimate_usd` (`"0.001"`, the typical billed cost of one request, used to show customers approximate request counts), `default_max_output_tokens` (4096, held for LLM requests without an output limit), `min_hold_usd` (`"0.01"`, the smallest hold per request), `refund_ip_block_days` (30, 0 turns the address block off), `refund_decline_pct` (50, share of a purchase that must be used before refund answers ask the store to decline) |
 | `[mcp]` | `enabled` (`true`), `oauth` (`true`, OAuth sign-in for `/mcp`, see [MCP](#mcp)), and `max_media_bytes` (16 MiB, 1 byte to 256 MiB), the largest audio or image returned inline |
@@ -261,6 +300,19 @@ spend = { max_usd = "5", window_hours = 720 }
 
 Three lists describe what you sell and where it comes from. A **provider** is one upstream connection (one API key). A **model** is a public catalog entry that clients name in requests. Each model has one or more **routes**, and each route points at a provider and the model name that provider knows.
 
+```text
+  clients send             [[models]]                 [[models.routes]]             [[providers]]
+
+                      ┌─────────────────┐      ┌──▶ gemini-3.5-flash-lite ─────▶ gemini
+ "model": "free" ────▶│ free            │──────┤
+                      │ tier = "free"   │      └──▶ ernie-5.5-flash:free ──┐
+                      └─────────────────┘                                  ├───▶ openrouter
+                      ┌─────────────────┐                                  │
+ "model": "luna" ────▶│ gpt-6-luna      │─────────▶ openai/gpt-6-luna ─────┘
+   (an alias)         │ tier = "paid"   │
+                      └─────────────────┘
+```
+
 ```toml
 [[providers]]
 id = "openai"                    # 1-32 characters of a-z, 0-9, _ and -
@@ -297,7 +349,15 @@ model = "gpt-6-luna"             # the upstream name
 
 #### Environment references
 
-String values in a settings file may reference environment variables, which keeps credentials out of the file. `"${NAME}"` is the value of `NAME` (an unset variable is a startup error), `"${NAME:-fallback}"` is the value or `fallback` when `NAME` is unset or empty, and `"$${"` is a literal `${`. A provider whose `api_key` references variables that are unset or empty is loaded **disabled**, and a model without an enabled provider is hidden from `/v1/models` and refused like a disabled one. One file can therefore list every provider you might use. References are expanded when the file is read, on the first start and by `reseller config import`. `reseller config export` writes a literal `${` as `$${`, so an export imports unchanged.
+String values in a settings file may reference environment variables, which keeps credentials out of the file. A provider whose `api_key` references variables that are unset or empty is loaded **disabled**, and a model without an enabled provider is hidden from `/v1/models` and refused like a disabled one. One file can therefore list every provider you might use. References are expanded when the file is read, on the first start and by `reseller config import`. `reseller config export` writes a literal `${` as `$${`, so an export imports unchanged.
+
+| Form | Value |
+|---|---|
+| `"${NAME}"` | The value of `NAME`. An unset variable is a startup error. |
+| `"${NAME:-fallback}"` | The value, or `fallback` when `NAME` is unset or empty |
+| `"$${"` | A literal `${` |
+
+#### Routing settings
 
 | Setting | Meaning |
 |---|---|
@@ -379,6 +439,18 @@ Each `[prices.<model>]` table takes these fields. All values are decimal strings
 
 Cached tokens are the tokens the provider reports in `prompt_tokens_details.cached_tokens`, or the equivalent Responses and realtime fields. Reasoning tokens are already part of the provider's output count.
 
+### A worked example
+
+A chat request with 12,000 input tokens (2,000 of them cached) and 1,000 output tokens, at `input = "0.5"`, `cached_input = "0.1"`, `output = "1.5"`, and a markup of 30%:
+
+| Component | Calculation | USD |
+|---|---|---|
+| Uncached input | 10,000 × 0.5 / 1,000,000 | 0.005000 |
+| Cached input | 2,000 × 0.1 / 1,000,000 | 0.000200 |
+| Output | 1,000 × 1.5 / 1,000,000 | 0.001500 |
+| **Upstream cost** | | **0.006700** |
+| **Billed** | 0.0067 × 1.30 | **0.008710** |
+
 ### Billing rules
 
 1. A provider-reported `usage.cost` (USD) replaces the token, audio, image, and character components. This includes an explicit zero. The flat `request` fee is still added for successful requests.
@@ -393,6 +465,8 @@ Requests to free models are never billed: `billed_usd` is always 0, no balance i
 Each key also keeps its lifetime billed spend (`billed_usd`), which outlives request log and usage retention. An account's lifetime spend is the sum over its keys.
 
 ### Holds, limits, and debt
+
+![A balance of 10 dollars: 2 dollars are held while a request is in flight, then 50 cents are debited and the rest of the hold is released](docs/images/metering.svg)
 
 Every admitted request **holds** its worst-case billed cost until it settles. The hold is recorded on the request row (`hold_micro`, `hold_tokens`) in the same transaction that admits it:
 
@@ -456,20 +530,63 @@ Send credentials as `Authorization: Bearer ...` or `x-api-key`. Tokens in query 
 
 A valid `dash_` token on the proxy is `401 dashboard_token_not_allowed`. With `free.enabled = false`, an anonymous request answers `401 missing_api_key` and free models are used with a key only.
 
-**Who is one client.** The free-tier limits count per client, where a client is:
+**Who is one client.** The free-tier limits count per client:
+
+```text
+ request to a free model
+          │
+          ▼
+ a key of a paying or ───yes──▶ the account
+ trusted account?               (its own allowance)
+          │ no
+          ▼
+ IPv4 or IPv6? ─────────IPv4──▶ the address
+          │ IPv6
+          ▼
+ the address prefix, free.ipv6_prefix (default /64)
+```
+
+In detail, a client is:
 
 - an IPv4 address, or an IPv6 address grouped by its `free.ipv6_prefix` (default `/64`, the block one host controls, so rotating addresses inside it buys nothing),
 - or, for a key of a **paying or trusted** account, the account itself. That means the account has an order that was paid, an active subscription, a spendable balance, or `can_create_keys`.
 
 A key of any other account is counted under its client address like an anonymous caller, so opening more accounts adds no free allowance. Several people behind one address share one allowance until they pay.
 
-**Admission order.** A free request is checked before the database is touched: free requests in flight overall (`503 capacity_exhausted`), then in flight for the client (`429 concurrency_limit_exceeded`), then requests per minute (`429 rate_limit_exceeded`), requests per day, and tokens per day (`429 free_quota_exceeded`). The rate limits (`rpm`, `rpd`, `tpd`) are GCRA allowances, not strict rolling counts: a client may use the full `rpd` at once, then the allowance refills continuously at `rpd` per 24 hours, so over any 24 hours it can use at most about twice `rpd`, and `Retry-After` gives the exact wait. Nothing waits in a queue.
+**Admission order.** A free request is checked in memory, before anything is written to the database. The first check that fails answers:
 
-**`client_ip` matters here.** The client address is the TCP peer unless `client_ip` names the header your proxy sets (see [Behind a proxy](#behind-a-proxy)). Behind a reverse proxy with `"peer"`, every anonymous caller shares the proxy's address and one allowance. With a header your proxy does not set (for example `"cf-connecting-ip"` without Cloudflare), clients choose their own address and evade the limits.
+| Order | Check | Answer |
+|---|---|---|
+| 1 | Free requests in flight overall | `503 capacity_exhausted` |
+| 2 | In flight for this client | `429 concurrency_limit_exceeded` |
+| 3 | Requests per minute | `429 rate_limit_exceeded` |
+| 4 | Requests per day | `429 free_quota_exceeded` |
+| 5 | Tokens per day | `429 free_quota_exceeded` |
+
+The rate limits (`rpm`, `rpd`, `tpd`) are GCRA allowances, not strict rolling counts: a client may use the full `rpd` at once, then the allowance refills continuously at `rpd` per 24 hours, so over any 24 hours it can use at most about twice `rpd`, and `Retry-After` gives the exact wait. Nothing waits in a queue.
+
+> [!CAUTION]
+> **`client_ip` matters here.** The client address is the TCP peer unless `client_ip` names the header your proxy sets (see [Behind a proxy](#behind-a-proxy)). Behind a reverse proxy with `"peer"`, every anonymous caller shares the proxy's address and one allowance. With a header your proxy does not set (for example `"cf-connecting-ip"` without Cloudflare), clients choose their own address and evade the limits.
 
 ### Signup with proof of work
 
 Anonymous signup uses `GET /v1/signup/challenge`, then `POST /v1/signup`. The challenge is an ALTCHA v1 (SHA-256) puzzle:
+
+```text
+ client                                        server
+   │   GET /v1/signup/challenge                  │
+   │────────────────────────────────────────────▶│
+   │   salt, challenge, maxnumber, signature     │  nothing stored
+   │◀────────────────────────────────────────────│
+   │                                             │
+   │  try 0, 1, 2 ... until                      │
+   │  sha256(salt + number) == challenge         │
+   │                                             │
+   │   POST /v1/signup  { altcha }               │
+   │────────────────────────────────────────────▶│  check signature, expiry,
+   │   key, dashboard_token                      │  difficulty, single use
+   │◀────────────────────────────────────────────│
+```
 
 ```json
 {"algorithm":"SHA-256","challenge":"<hex>","maxnumber":100000,
@@ -485,7 +602,8 @@ To solve it, the client finds the integer `number` in `0..=maxnumber`, where `he
 - With `signup.pow_max_number = 0`, the challenge endpoint returns `{"required":false}`, and `altcha` may be omitted.
 - The bundled web UI and the `reseller mcp` bridge solve the puzzle for you.
 
-**Adaptive difficulty** (`signup.adaptive_pow`, on by default) raises the cost of guessing from one address:
+<details>
+<summary><strong>Adaptive difficulty</strong> (<code>signup.adaptive_pow</code>, on by default) raises the cost of guessing from one address</summary>
 
 - **What counts.** Each business failure from a client IP doubles the `maxnumber` of that IP's next challenge, starting from `pow_max_number`: a rejected signup (an invalid proof or a validation error), an invalid API key or dashboard token, or an invalid redeem code.
 - **What does not count.** Server errors, network failures, and rate limits (`429`) never count. Neither does a missing or merely outdated proof (`pow_required`, `pow_too_easy`).
@@ -494,6 +612,8 @@ To solve it, the client finds the integer `number` in `0..=maxnumber`, where `he
 - **Enforcement.** The difficulty is part of the signed salt (`max=`). A solution is accepted only when its challenge is at least as hard as the submitting IP currently needs. Otherwise the request gets `400 pow_too_easy`, and the client fetches a new challenge. So a cheap challenge fetched earlier, or from another address, does not help.
 - **State.** Counters are in memory per process, and a restart forgives them.
 - **Turning it off.** Set `adaptive_pow = false`, for example for load tests or during abnormal traffic spikes, to keep the difficulty fixed.
+
+</details>
 
 ```sh
 # Solve with any ALTCHA v1 client. The commands show the HTTP shape only.
@@ -524,6 +644,7 @@ Every `429` response carries a `Retry-After` header in seconds, computed from th
 |---|---|---|---|
 | Management requests (`/v1/signup`, `/v1/keys`, `/v1/account`, `/v1/plans`, `/mcp`, `/oauth/*`, `/admin/api/*`) | Client IP, per minute | `rate_limits.management_per_minute` | `management_rate_limited` |
 | Signup challenges | Client IP, per minute | `rate_limits.challenges_per_minute` | `challenge_rate_limited` |
+| OAuth client registrations | Client IP, per hour | `rate_limits.oauth_registrations_per_hour` | `oauth_registration_rate_limited` |
 | Invalid credentials | Client IP, per hour | `rate_limits.auth_failures_per_hour` | `too_many_auth_failures` |
 | Invalid redeem codes | Account, per hour | `rate_limits.redeem_failures_per_hour` | `redeem_rate_limited` |
 | Checkout attempts | Account, per hour | `rate_limits.checkouts_per_hour` | `checkout_rate_limited` |
@@ -534,10 +655,8 @@ Every `429` response carries a `Retry-After` header in seconds, computed from th
 | Free requests in flight | Client address, or paying account | `free.max_concurrent` | `concurrency_limit_exceeded` |
 | Gap between two signups | IP | `signup.cooldown_seconds` | `signup_cooldown` |
 | Key creations (signup, child keys, rotations) per hour | Global | `signup.global_hourly_limit` | `creation_rate_limited` |
-
 | Keys created or rotated per rolling 24 hours | Account (customers, admin exempt) | `keys.max_new_per_day` | `key_creation_daily_limit` |
 | Minimum key age before rotation | Key (customers, admin exempt) | `keys.rotate_cooldown_seconds` | `rotate_cooldown` |
-
 | Requests per minute | Key | `rpm` | `rate_limit_exceeded` |
 | Requests per window | Key | `requests` | `request_limit_exceeded` |
 | Tokens per window | Key | `tokens` | `token_limit_exceeded` |
@@ -549,15 +668,6 @@ Every `429` response carries a `Retry-After` header in seconds, computed from th
 Counts that only drop when something is removed are not rate limits and are not 429s. `account_key_limit` (`keys.max_per_account`) and `child_key_limit` (`max_children`) are `403` without `Retry-After`: revoke a key to create another.
 
 A request whose own hold can never fit a key window (for example a 4096-token hold under a 1000-token limit) is a `400` with the window's code and `param: "max_tokens"`.
-
-### Error status changes in 0.12
-
-| Case | Before | Now | Why |
-|---|---|---|---|
-| Empty balance, or a hold larger than the balance (`insufficient_quota`) | `429`, `Retry-After: 60` | `402`, no `Retry-After` | Waiting never helps. Only a top-up or a smaller request does, and SDKs do not retry 402. |
-| Key `spend`, `tokens`, `requests` windows | `429`, `Retry-After: 60` | `429`, exact `Retry-After`, `x-should-retry: false` | The window frees up hours later, not in 60 s |
-| Requests per minute | `429`, `Retry-After: 60` | `429`, seconds until the oldest counted request is a minute old | Exact wait |
-| `account_key_limit`, `child_key_limit` | `429`, `Retry-After: 60` | `403`, no `Retry-After` | A count cap, not a rate |
 
 Trusted accounts (`can_create_keys`) skip the daily key creation budget, but not the account key cap or the global hourly cap. Accounts carry no signup credit, so the signup guards are only the gap between signups (`signup.cooldown_seconds`), the global hourly cap, proof of work, and the refund blocks. A household sharing one connection can open as many accounts as it likes, and each person can hold several keys on their own account (`keys.max_per_account`, `keys.max_new_per_day`).
 
@@ -572,14 +682,20 @@ When the budget is exhausted, **every request from that IP that carries a creden
 - `POST /mcp` refuses requests whose `Origin` header does not match `public_url`, `cors_origin`, or any origin when `cors_origin = "*"`. The response is `403 origin_not_allowed`. Requests without an `Origin` header (CLI and desktop agents) are accepted. This blocks DNS-rebinding attacks through a browser.
 - Every response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a strict `Content-Security-Policy` with `frame-ancestors 'none'`.
 - `Strict-Transport-Security` is added when `public_url` starts with `https://`.
-- `/.well-known/*`, `/oauth/token`, `/oauth/register`, and `/oauth/revoke` answer CORS for any origin (`Access-Control-Allow-Origin: *`, no credentials) whatever `cors_origin` is. The consent API (`/oauth/api/authorize`) accepts same-origin requests only. OAuth codes and tokens are stored as HMAC digests, and registration is limited to 30 clients per IP per hour.
+- `/.well-known/*`, `/oauth/token`, `/oauth/register`, and `/oauth/revoke` answer CORS for any origin (`Access-Control-Allow-Origin: *`, no credentials) whatever `cors_origin` is. The consent API (`/oauth/api/authorize`) accepts same-origin requests only. OAuth codes and tokens are stored as HMAC digests, and registration is limited per IP by `rate_limits.oauth_registrations_per_hour`.
 - When `cors_origin` is set (`*` or one exact origin), `WWW-Authenticate` is exposed on `/mcp`, and CORS allows the `Authorization`, `Content-Type`, `x-api-key`, `x-admin-token`, `mcp-protocol-version`, `mcp-method`, and `mcp-name` headers.
 - The customer UI uses session storage, removes login tokens from URL fragments, and never embeds credentials in page HTML.
 - Logs contain request metadata only. They never contain prompts, bodies, audio, auth headers, or query strings.
 
 ### Behind a proxy
 
-Place a TLS reverse proxy in front of public deployments.
+Place a TLS reverse proxy in front of public deployments, and name the header it sets:
+
+```text
+ browser ──TLS──▶ Caddy, nginx, Traefik ──────────▶ reseller   client_ip = "x-forwarded-for"
+ browser ──TLS──▶ Cloudflare ─────────────────────▶ reseller   client_ip = "cf-connecting-ip"
+ browser ─────────────────────────────────────────▶ reseller   client_ip = "peer"
+```
 
 - `client_ip` names the one source of the client address: `"peer"` (the TCP peer, the default), `"x-forwarded-for"` (the **last** `X-Forwarded-For` entry, which your proxy appended, for Caddy, nginx, Traefik, or a load balancer), or `"cf-connecting-ip"` (only behind Cloudflare). No other header is read.
 - Choose a header only when direct access to the application is blocked and your proxy sets that header. Earlier `X-Forwarded-For` entries, and a `CF-Connecting-IP` that no Cloudflare edge set, come from the client.
@@ -588,7 +704,8 @@ Place a TLS reverse proxy in front of public deployments.
 
 ### Database secrets
 
-Settings contain upstream and payment secrets that must be recoverable to proxy requests. Protect the database and its backups as credentials.
+> [!WARNING]
+> Settings contain upstream and payment secrets that must be recoverable to proxy requests. Protect the database and its backups as credentials.
 
 ## Customer API
 
@@ -696,12 +813,42 @@ Routing replaces `/v1` with the provider's base path and keeps the query string.
 
 `/v1/models`, `/v1/keys`, `/v1/account`, `/v1/plans`, and `/v1/signup` are handled locally and are never proxied. Other paths return `404 unknown_url`, and a wrong method returns `405 method_not_allowed` with an `Allow` header.
 
-For each request the server:
+Every request goes through the same steps, and each step has its own refusals:
 
-1. Identifies the caller (see [Anonymous access and caller classes](#anonymous-access-and-caller-classes)).
-2. Resolves the model by id or alias, or takes the default of the capability and tier. An unknown, disabled, or disallowed model is `404 model_not_found`, a model of another capability is `400 unsupported_model`, no model and no default is `400 model_required`, and a paid model for an anonymous caller is `401 api_key_required`.
-3. Admits it: a free model passes the free-tier limits, a paid model passes the key's limits and holds its worst-case cost.
-4. Picks a route (see [Failover](#failover)), rewrites `model` to the route's upstream name, and forwards.
+```text
+ request to /v1/...
+        │
+        ▼
+ ┌──────────────┐   401 invalid_api_key, dashboard_token_not_allowed
+ │ 1. Identify  │─▶ 429 too_many_auth_failures
+ └──────┬───────┘
+        ▼
+ ┌──────────────┐   400 model_required, unsupported_model
+ │ 2. Resolve   │─▶ 401 api_key_required (a paid model without a key)
+ │    the model │   404 model_not_found
+ └──────┬───────┘
+        ▼
+ ┌──────────────┐   402 insufficient_quota
+ │ 3. Admit     │─▶ 429 key limits, free-tier limits, concurrency
+ │    and hold  │   503 capacity_exhausted (free requests in flight overall)
+ └──────┬───────┘
+        ▼
+ ┌──────────────┐   503 capacity_exhausted
+ │ 4. Route and │─▶ 413 request_too_large
+ │    forward   │   502, 504 upstream failure
+ └──────┬───────┘
+        ▼
+ ┌──────────────┐
+ │ 5. Relay and │─▶ the response, naming your public model
+ │    settle    │
+ └──────────────┘
+```
+
+1. **Identify** the caller (see [Anonymous access and caller classes](#anonymous-access-and-caller-classes)).
+2. **Resolve** the model by id or alias, or take the default of the capability and tier. A disabled model, or one the key may not use, is `404 model_not_found` like an unknown one.
+3. **Admit** it: a free model passes the free-tier limits, a paid model passes the key's limits and holds its worst-case cost.
+4. **Route** it (see [Failover](#failover)): pick a route, rewrite `model` to the route's upstream name, and forward.
+5. **Relay** the answer, then debit the actual cost and release the hold.
 
 ### Models
 
@@ -718,7 +865,7 @@ curl http://localhost:56787/v1/models
 - The operator credential may name any model.
 - Speech requests that name no `voice` get the model's `voice`.
 
-For uploads, the provider is chosen before the file streams. The server buffers the start of the multipart body (bounded by `max_json_body_bytes`) until the `model` part completes, resolves the route, and then streams the rest without buffering. A request with no `model` part by the end of that prefix uses the capability default. A later `model` part that differs is `400 model_must_precede_file`, so **send `model` before the file**. WebSocket connections resolve the `?model=` query parameter before admission and forwarding. Uploads and WebSocket sessions get a single attempt.
+For uploads, the provider is chosen before the file streams. The server buffers the start of the multipart body (bounded by `max_json_body_bytes`) until the `model` part completes, resolves the route, and then streams the rest without buffering. A request with no `model` part by the end of that prefix uses the capability default. A later `model` part that differs is `400 model_must_precede_file`, so **send `model` before the file**. A form that is malformed or ambiguous (a part without a name, a repeated parameter, a broken delimiter) is `400`. WebSocket connections resolve the `?model=` query parameter before admission and forwarding. Uploads and WebSocket sessions get a single attempt.
 
 ### Image requests
 
@@ -763,6 +910,8 @@ Levels are ordered `none < minimal < low < medium < high < xhigh < max`. Configu
 
 ### Failover
 
+![A request is refused by route 1 with 429 and by route 2 with 503, and route 3 answers it with 200](docs/images/failover.svg)
+
 Each model lists its routes, and the router keeps in-memory health and budget state for every provider and route. See [docs/routing.md](docs/routing.md) for the full model.
 
 - A route is a candidate when its provider is enabled and not cooling down, the route is not cooling down, its circuit is closed (or half open with no probe in flight), every configured budget has room, and concurrency is below the caps.
@@ -787,7 +936,17 @@ Free responses add `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests
 
 ### Proxy errors
 
-Failures use the OpenAI shape `{ "error": { "message": "...", "type": "...", "param": null, "code": "..." } }`. The `type` is `invalid_request_error` (400, 401, 404, 405, 409, 413, 415), `permission_error` (403), `insufficient_quota` (402, code `insufficient_quota`), `rate_limit_error` (429), or `server_error` (5xx). `param` is `"model"` for model errors. Upstream errors are rebuilt in this shape: a JSON error keeps only its `message`, `type`, `param`, and `code` (other fields such as upstream user ids or provider metadata are dropped), a non-JSON body gets a generic message with code `upstream_error`, and an upstream 401, 402, or 403, or an upstream `insufficient_quota` (problems with the operator's upstream account, not the caller's key), becomes `502 upstream_error` without the upstream `Retry-After`. Other upstream 429s pass through with their `Retry-After`.
+Failures use the OpenAI shape `{ "error": { "message": "...", "type": "...", "param": null, "code": "..." } }`. The `type` is `invalid_request_error` (400, 401, 404, 405, 409, 413, 415), `permission_error` (403), `insufficient_quota` (402, code `insufficient_quota`), `rate_limit_error` (429), or `server_error` (5xx). `param` is `"model"` for model errors.
+
+What the caller sees when the upstream fails on every route:
+
+| Upstream problem | Answer |
+|---|---|
+| Rate limits, an unusable provider account (401, 402, 403, `insufficient_quota`, region), or a missing model | `503 capacity_exhausted` with `Retry-After` and `retry-after-ms`, never the upstream's text |
+| The request is too large for every route | `413 request_too_large` |
+| An error about the request, or a server error, as JSON | The upstream's error, keeping only `message`, `type`, `param`, and `code`. Other fields, such as upstream user ids or provider metadata, are dropped. |
+| An error that is not JSON | A generic message with code `upstream_error` |
+| No connection, or a timeout | `502 upstream_error` or `504 upstream_error` |
 
 | Status | Codes |
 |---|---|
@@ -800,7 +959,7 @@ Failures use the OpenAI shape `{ "error": { "message": "...", "type": "...", "pa
 | 402 | `insufficient_quota`: the balance is empty or smaller than the request's hold (lower `max_tokens` or top up) |
 | 429 | Limits and throttles, always with `Retry-After` (see [Rate limits](#rate-limits)). Free-tier codes are `rate_limit_exceeded`, `concurrency_limit_exceeded`, and `free_quota_exceeded` (daily, with `x-should-retry: false`). |
 | 502, 504 | Upstream failure |
-| 503 | `capacity_exhausted`: no route or free slot has room, with `Retry-After` and `retry-after-ms`. `proxy_configuration_error`: the route's provider has no API key. |
+| 503 | `capacity_exhausted`: no route or free slot has room, with `Retry-After` and `retry-after-ms`. |
 
 ## Free tier
 
@@ -849,16 +1008,28 @@ How it behaves:
 - **The model list.** `GET /v1/models` without a key lists the free models, and the landing and docs pages show a keyless quick start when at least one is enabled.
 - **Turning it off.** `free.enabled = false` makes anonymous requests answer `401 missing_api_key`. Keys still use free models.
 
-Free upstream tiers often forbid reselling, may train on prompts, or may change without notice. Read each provider's terms before you route anonymous traffic to it, and tell your users that free-model prompts leave your server.
+> [!CAUTION]
+> Free upstream tiers often forbid reselling, may train on prompts, or may change without notice. Read each provider's terms before you route anonymous traffic to it, and tell your users that free-model prompts leave your server.
 
 ## MCP
 
 Agents can use the service through the Model Context Protocol. There are two ways to connect.
 
+```text
+ REMOTE   Claude, ChatGPT, Cursor, VS Code ──── OAuth or key ────▶ POST /mcp ──┐
+                                                                               ├──▶ reseller
+ LOCAL    agent ──stdio──▶ reseller mcp ──── key from a local file ────────────┘
+                           (signs up, solves the proof of work, saves media)
+```
+
 - **Remote endpoint:** a stateless Streamable HTTP endpoint at `POST /mcp`. It supports protocol `2026-07-28` (current) and the legacy `2025-11-25` handshake. An `initialize` that asks for an older revision is answered with `2025-11-25`. Requests that name an older revision in `MCP-Protocol-Version` are refused. Every request needs a credential: without one the answer is `401` with a `WWW-Authenticate` header that points OAuth clients to `/.well-known/oauth-protected-resource/mcp`.
 - **Local bridge:** `reseller mcp` runs next to the agent. It keeps credentials and the signup proof of work on the agent's machine.
 
-**Connect with OAuth.** Add `https://HOST/mcp` as a remote MCP server in Claude, ChatGPT, Cursor, or VS Code. The client registers itself (RFC 7591), and a browser page on this server asks you to sign in with an API key or dashboard token (or create an account) and to allow the connection. It uses PKCE `S256`, resource indicators, one-hour access tokens (`mcp_at_...`), and rotating refresh tokens that expire after 90 days idle. Tokens are bound to your key, stop working when the key does, and are valid on `/mcp` only. Customers revoke apps in the dashboard. `[mcp].oauth = false` turns this off. **Static bearer alternative:** send an API key or dashboard token as `Authorization: Bearer ...`. The administrator token works for generation tools only.
+### Connect with OAuth
+
+Add `https://HOST/mcp` as a remote MCP server in Claude, ChatGPT, Cursor, or VS Code. The client registers itself (RFC 7591), and a browser page on this server asks you to sign in with an API key or dashboard token (or create an account) and to allow the connection. It uses PKCE `S256`, resource indicators, one-hour access tokens (`mcp_at_...`), and rotating refresh tokens that expire after 90 days idle. Tokens are bound to your key, stop working when the key does, and are valid on `/mcp` only. Customers revoke apps in the dashboard. `[mcp].oauth = false` turns this off.
+
+**Static bearer alternative:** send an API key or dashboard token as `Authorization: Bearer ...`. The administrator token works for generation tools only.
 
 Generation tools go through the same admission, limits, metering, and model routing as the HTTP API. Set `[mcp].enabled = false` to turn the endpoint off. It then answers `404 mcp_disabled`.
 
@@ -891,12 +1062,11 @@ All routes live under `/admin/api`. They require the administrator token, sent a
 | `GET` | `/accounts/:id?key_limit=&key_offset=&key_sort=&key_dir=` | One account with a page of its keys and 30-day usage |
 | `PATCH` | `/accounts/:id` | Update status, contact, note, `markup_pct`, or `can_create_keys` (trusted: skips the daily key budget and gets its own free-tier allowance) |
 | `POST` | `/accounts/:id/keys` | Create a key with a name and limits (bypasses creation guards) |
-| `POST` | `/accounts/:id/credits` | Add credit: `amount_usd`, `source`, optional `expires_at` and `note`. Requires an `Idempotency-Key` header (see below) |
+| `POST` | `/accounts/:id/credits` | Add credit: `amount_usd`, `source`, optional `expires_at` and `note`. Requires an `Idempotency-Key` header (see [Idempotent grants](#idempotent-grants)) |
 | `POST` | `/accounts/:id/subscriptions` | Grant a plan (`plan_code`): a subscription starting now, or a top-up. Requires an `Idempotency-Key` header |
 | `GET` | `/plans` | List plans |
 | `POST` | `/plans` | Upsert a plan: `code`, `name`, `kind` (`subscription` or `topup`), `price_usd`, `monthly_quota_usd` and `months` (1 to 12) for a subscription or `credit_usd` for a top-up, optional `apple_product_id`, `google_product_id` (null clears, `409 product_id_in_use` when taken), `active`, and `description` |
 | `DELETE` | `/plans/:code` | Delete only while unreferenced. Otherwise deactivate. |
-
 | `GET` | `/codes` | List redeem codes |
 | `POST` | `/codes` | Create one code, or an array of up to 100. Each item takes `credit_usd` or `plan_code`, plus optional `expires_at` and `note`. |
 | `PATCH` | `/codes/:id` | Update `expires_at` or `note` (unredeemed codes only) |
@@ -935,7 +1105,9 @@ All routes live under `/admin/api`. They require the administrator token, sent a
 - `free.subjects` counts clients with a live free-tier window.
 - The state is per process and starts fresh after a restart. Daily budgets are re-seeded from the log at boot (see [docs/routing.md](docs/routing.md)).
 
-**Idempotent grants.** `POST /accounts/:id/credits` and `POST /accounts/:id/subscriptions` require an `Idempotency-Key` header: 1 to 255 visible ASCII characters, unique per intended grant (a UUID works). Send the same key when retrying after a timeout or network error.
+### Idempotent grants
+
+`POST /accounts/:id/credits` and `POST /accounts/:id/subscriptions` require an `Idempotency-Key` header: 1 to 255 visible ASCII characters, unique per intended grant (a UUID works). Send the same key when retrying after a timeout or network error.
 
 - The first request with a key applies the grant.
 - A repeat with the same key and the same body applies nothing. It returns `200` with the original grant id and `"replayed": true` (in `credit` or `grant`).
@@ -999,7 +1171,7 @@ Customer-facing pages can be rebranded without rebuilding. Edit `branding` in **
 
 | Setting | Effect |
 |---|---|
-| `name`, `tagline`, `description` | Header, footer, page title (`name - tagline`), and meta description |
+| `name`, `tagline`, `description` | Header, footer, page title (`name: tagline`), and meta description |
 | `logo_url`, `favicon_url` | A site path (for example `/theme/logo.svg`) or an `http(s)` URL. Empty uses the built-in mark. |
 | `theme_color` | Browser UI colour |
 | `color_scheme`, `theme_toggle` | Default theme for visitors who have not chosen one (`system` follows the device, or `dark` or `light`, default `system`), and whether the header shows the light/dark toggle (default `true`). The choice is kept in the browser's local storage. |
@@ -1022,8 +1194,8 @@ Start with `--theme-dir ./theme`, or set `RESELLER_THEME_DIR`.
 - Images, icons, and fonts in the directory are served at `/theme/<path>`.
 - Dot-files, path traversal, symlinks that leave the directory, and unknown file types are refused.
 - A `theme.css` file is appended to `/assets/theme.css`.
-- An `index.html` file replaces the page template. It can use these placeholders: `{{title}}`, `{{name}}`, `{{description}}`, `{{theme_color}}`, `{{color_scheme}}`, `{{logo_url}}`, `{{favicon_links}}`, `{{footer_text}}`, `{{footer_links}}`, and `{{branding_json}}`.
-- Keep these references in a custom template: `<script type="application/json" id="branding">`, `/assets/style.css`, `/assets/theme.css`, and `/assets/app.js`.
+- An `index.html` file replaces the page template. It can use these placeholders: `{{title}}`, `{{name}}`, `{{description}}`, `{{theme_color}}`, `{{color_scheme}}`, `{{logo_url}}`, `{{favicon_links}}`, `{{module_preloads}}`, `{{footer_text}}`, `{{footer_links}}`, and `{{branding_json}}`.
+- Keep these references in a custom template: `<script type="application/json" id="branding">`, `/assets/style.css`, `/assets/theme.css`, and `<script type="module" src="/assets/app/main.js">`.
 
 All placeholder values are escaped. The Content-Security-Policy allows same-origin scripts, styles, and fonts, and `https:` images.
 
@@ -1035,6 +1207,19 @@ Reseller sells two kinds of plans, the model that App Store Review Guideline 3.1
 
 - **Subscriptions** (`kind = "subscription"`). A subscription runs for `months` (1 to 12) and includes `monthly_quota_usd` of usage **every month**. Each month of the paid period grants one quota lot that expires at the end of that month, so unused quota does not carry over. The quota resets with the next month, or with a store renewal. Spending uses the current monthly quota first.
 - **Top-ups** (`kind = "topup"`). A top-up is an optional add-on of `credit_usd` of extra usage. Purchased top-up credit **never expires**, carries over to later months, and is spent after the monthly quota. Guideline 3.1.1 says that credits bought with in-app purchase may not expire.
+
+```text
+ SUBSCRIPTION, 3 months                    each month grants one quota lot
+
+   month 1            month 2            month 3
+ ├──────────────────┼──────────────────┼──────────────────┤
+ [ $20 quota       ][ $20 quota       ][ $20 quota       ]
+        unused ─▶ x        unused ─▶ x        unused ─▶ x
+
+ TOP-UP            [ $10 ─────────────────────────────────────────▶ never expires
+
+ Spending order:   this month's quota first, then top-ups
+```
 
 A new database starts with these plans (all editable in **Admin > Plans**):
 
@@ -1059,9 +1244,14 @@ Where plans come from:
 
 Monthly quota lots are granted when an account is used or viewed, and every minute for all accounts. Months that pass without activity are skipped, since their quota would already have expired.
 
-Moving from the earlier model (0.11, prepaid credit that expired with its plan): there is no data migration. The single schema starts fresh. `duration_days` and the bonus credit are gone. Prepaid plans map to subscriptions whose quota is the old credit divided by the months, and expiring credit packs map to non-expiring top-ups.
-
 ### Orders
+
+```text
+ checkout ──────────▶ ┌─────────┐   verified webhook, or    ┌──────┐   store refund    ┌──────────┐
+ (Stripe, crypto)     │ pending │── an administrator ──────▶│ paid │──────────────────▶│ refunded │
+                      └─────────┘                           └──────┘                   └──────────┘
+ App Store or Google Play purchase, verified ──────────────────▲ grants the plan, once
+```
 
 Every checkout creates a server-side order. The order snapshots the plan's kind, price, credit or monthly quota, and months. A verified provider event (or an administrator) grants exactly that snapshot, once. Browser redirects never grant credit. Store purchases are recorded as paid orders when the store confirms them (see below).
 
@@ -1118,7 +1308,8 @@ Webhooks are verified before parsing. The check is HMAC-SHA256 with the decoded 
 - Review these in **Admin > Payments > Details**. There, **Mark as paid** completes an order by hand.
 - Events for other projects or unknown references are acknowledged and ignored.
 
-Sweep received funds from your own wallet.
+> [!NOTE]
+> Payments arrive at addresses derived from your own key. Sweep them from your own wallet.
 
 ### App Store (StoreKit 2)
 
@@ -1246,14 +1437,25 @@ cargo test --locked
 
 ### Source layout
 
+```text
+ main.rs ──▶ web/ ──┬──▶ proxy/ ──┬──▶ meter/  ──▶ billing.rs ──┐
+                    │             └──▶ router/                  │
+                    ├──▶ mcp/  ──────▶ proxy/, api/             ├──▶ db.rs (SQLite)
+                    ├──▶ api/  ──────▶ keys.rs, billing.rs ─────┤
+                    ├──▶ oauth/ ────────────────────────────────┤
+                    └──▶ payments/ ─────────────────────────────┘
+```
+
 | Module | Responsibility |
 |---|---|
 | `main.rs` | CLI: `serve`, `init`, `doctor`, `token`, `reset-admin`, `backup`, `healthcheck`, `mcp`, and `config export` or `import` |
-| `web.rs` | Router, security headers, CORS, static assets, rate-limit gating, and top-level dispatch |
+| `web/` | Router, security headers, and CORS (`mod.rs`), and endpoint classification, rate-limit gating, and dispatch (`dispatch.rs`) |
+| `assets.rs` | The embedded UI files |
 | `theme.rs` | Branded page template, generated theme CSS, and theme-directory files |
-| `proxy/` | Upstream transport: model resolution (`models.rs`), JSON requests with failover (`mod.rs`), streamed uploads (`multipart.rs`), usage inspection (`inspect.rs`), reasoning effort (`reasoning.rs`), and realtime relay (`websocket.rs`) |
-| `router/` | Route selection and health (`mod.rs`), free-tier admission (`free.rs`), and upstream rate-limit hint parsing (`hints.rs`) |
-| `meter.rs` | Admission with per-request holds (status, balance, RPM, usage windows, new-account cap), pricing (`Usage::cost`), and exactly-once settlement |
+| `proxy/` | Request handling (`mod.rs`), body preparation (`body.rs`), attempts and failover (`exchange.rs`), upstream targets and errors (`upstream.rs`), headers (`headers.rs`), streamed uploads (`upload.rs`, `multipart.rs`), model resolution (`models.rs`), response rewriting (`rewrite.rs`), usage inspection (`inspect.rs`), reasoning effort (`reasoning.rs`), and the realtime relay (`websocket.rs`) |
+| `router/` | Route selection and health (`mod.rs`), free-tier admission (`free.rs`), failure classification (`outcome.rs`), and upstream rate-limit hint parsing (`hints.rs`) |
+| `meter/` | Admission with per-request holds (`admission.rs`), usage and pricing (`usage.rs`), and exactly-once settlement (`mod.rs`) |
+| `oauth/` | OAuth 2.1 for `/mcp`: metadata (`mod.rs`), client registration (`clients.rs`), consent (`authorize.rs`), tokens (`token.rs`), and connected apps (`apps.rs`) |
 | `api/` | Customer workspace (`customer.rs`) and administrator console (`admin.rs`) JSON APIs |
 | `mcp/` | `POST /mcp` server (`mod.rs`, `tools.rs`, `generate.rs`) and the stdio bridge (`bridge.rs`) |
 | `security/` | In-memory rate limiter (`limiter.rs`), ALTCHA proof of work (`pow.rs`), and per-IP and account guards |
@@ -1264,7 +1466,7 @@ cargo test --locked
 | `config/` | Settings (`mod.rs`), `providers.rs`, `models.rs`, `routing.rs`, `free.rs`, `branding.rs`, `billing.rs`, `payments.rs`, `stores.rs`, `signup.rs`, `keys.rs`, `rate_limits.rs`, `reasoning.rs`, and `mcp.rs` |
 | `db.rs`, `error.rs` | SQLite access and the API error type |
 
-The embedded UI (`assets/`) is plain HTML, CSS, and JavaScript, served under a strict Content-Security-Policy. There is no frontend build step. Integration tests in `tests/` drive the real router against mock upstreams.
+The embedded UI (`assets/`) is plain HTML, CSS, and JavaScript, served under a strict Content-Security-Policy. The script is a set of ES modules in `assets/app/`, and `main.js` is the entry point. There is no frontend build step. Integration tests in `tests/` drive the real router against mock upstreams.
 
 ## License
 

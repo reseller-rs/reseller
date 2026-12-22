@@ -32,6 +32,18 @@ This guide explains how reseller picks an upstream for each request, how the key
 
 One route can serve several public models, and a provider serves every model that lists it. Budgets are therefore tracked per provider (shared by all its routes) and per route (shared by all models that use it). Router state is keyed by provider id and upstream model name, so editing settings keeps the state of every route that survives the edit.
 
+```text
+ model "free"                         provider "gemini"      budget of the key
+   ├── route gemini / flash-lite ────▶  rpm, rpd, tpm, tpd, concurrent
+   │     budget of the route
+   │                                  provider "openrouter"  budget of the key
+   ├── route openrouter / ernie ─────▶  shared by both routes
+   │     budget of the route              ▲
+   │                                      │
+   └── route openrouter / luna ───────────┘
+         fallback = true
+```
+
 ## Caller classes
 
 The class comes from the credential alone.
@@ -104,6 +116,21 @@ For clients that are not SDKs, retry with exponential backoff and full jitter, h
 
 ## Route selection
 
+```text
+ routes of the model
+        │  drop: already tried, provider off or cooling, route cooling,
+        │        circuit open, budget empty, too many in flight
+        ▼
+ any candidate that is not a fallback, and attempts left?
+        │ yes                                   │ no
+        ▼                                       ▼
+ ordered:  first in the list            next fallback in the list
+ balanced: highest score                        │ none left
+        │                                       ▼
+        ▼                               503 capacity_exhausted
+ forward, then classify the answer      with Retry-After
+```
+
 For each attempt, the router builds the list of candidates for the resolved model, leaving out routes already tried in this request. A route is a candidate when all of these hold:
 
 - its provider is enabled and not cooling down,
@@ -136,6 +163,19 @@ Latency is tracked (a moving average of the time to the response head) and shown
 ## Circuit breaker and cooldowns
 
 Each route has a circuit breaker.
+
+```text
+            failure_threshold failures in a row
+ ┌────────┐ ──────────────────────────────────▶ ┌────────┐
+ │ closed │                                     │  open  │◀──┐
+ └────────┘                                     └────────┘   │
+      ▲                                              │       │ the probe fails:
+      │                                 cooldown ends│       │ cooldown doubles
+      │                                              ▼       │
+      │        the probe succeeds            ┌───────────┐   │
+      └───────────────────────────────────── │ half_open │───┘
+                                             └───────────┘
+```
 
 | State | Meaning |
 |---|---|
@@ -195,6 +235,8 @@ Hints from the upstream are never forwarded to the client: `retry-after`, `retry
 
 ## Failover rules
 
+![A request is refused by route 1 with 429 and by route 2 with 503, and route 3 answers it with 200](images/failover.svg)
+
 - A request tries up to `routing.max_attempts` routes that are not fallbacks, then each fallback route once. Each attempt uses a route that has not been tried in this request.
 - Only requests whose body is held in memory (JSON) can be replayed. Multipart uploads and WebSocket sessions get a single attempt.
 - Failover happens only before response headers reach the client. A stream that has started is never switched.
@@ -204,11 +246,20 @@ Hints from the upstream are never forwarded to the client: `retry-after`, `retry
 
 ## The multipart rule
 
+```text
+ GOOD   [ model ][ file ........................ ]
+        └ read ─┘└ streamed to the chosen route ─┘
+
+ RISKY  [ file ........................ ][ model ]
+        └ buffered until max_json_body_bytes, then the default model is used
+```
+
 Speech-to-text and image edits upload a file, and the provider has to be chosen before the file streams. reseller therefore reads the start of the multipart body into memory (up to `max_json_body_bytes`) until the `model` part is complete, resolves the route, sends what it has read, and streams the rest without buffering.
 
 - Send `model` before the file. A client that sends the file first and the model last may exceed the bound.
 - No `model` part before the bound, or by the end of the body, selects the capability's default model for the caller.
 - A later `model` part that names a different model than the one already chosen is `400 model_must_precede_file`.
+- The form is parsed strictly, because the model decides access and price. A part without a name, a repeated parameter, or a broken delimiter is `400`.
 - The upload gets one attempt. WebSocket sessions (realtime) take the model from the `?model=` query parameter and also get one attempt.
 
 ## Warm start
@@ -265,7 +316,8 @@ Free tiers change often. The table below records what was found on **2026-11-28*
 
 Some providers are not suitable for anonymous routing at all: some log or train on prompts (Gemini's free tier, per the table, and others described in third-party lists), some require a consumer login, a browser cookie, or an IDE client, and some prohibit proxying or resale.
 
-**Terms of service.** Whether a provider's terms allow you to serve third parties from a free key is **your responsibility to check**. Several providers' terms are reported to prohibit reselling or sublicensing API access, prototyping-only plans may not allow public services, and some terms change. The research behind this table could not settle OpenRouter's terms on resale, and found that Gemini's terms restrict only grounded results. Get legal review before you offer anonymous access, and prefer providers whose terms explicitly allow it. Tell your users that free-model prompts are sent to third parties and may be kept or used for training.
+> [!CAUTION]
+> **Terms of service.** Whether a provider's terms allow you to serve third parties from a free key is **your responsibility to check**. Several providers' terms are reported to prohibit reselling or sublicensing API access, prototyping-only plans may not allow public services, and some terms change. The research behind this table could not settle OpenRouter's terms on resale, and found that Gemini's terms restrict only grounded results. Get legal review before you offer anonymous access, and prefer providers whose terms explicitly allow it. Tell your users that free-model prompts are sent to third parties and may be kept or used for training.
 
 Operational notes for free providers:
 
@@ -304,7 +356,8 @@ Rules of thumb:
 5. **Headroom for failure.** Plan for one provider being out. If losing the largest provider leaves the pool too small, add a route, lower `free.rpd`, or accept `503 capacity_exhausted` at peak.
 6. **Keep paid separate.** Give paid models their own providers (keys) so that anonymous load cannot use up the budget that paying customers depend on. The free tier has no reserved share on a provider that both tiers use.
 
-**Example.** A free OpenRouter account allows about 50 requests per day on `:free` models (UNVERIFIED, it depends on purchased credits). With `free.rpd = 300` a single client could use that in minutes, so the provider's budget is the real limit and every other client sees `503 capacity_exhausted` once it is spent. Either add routes and keys until the pool covers the audience (for 100 daily clients at 5 requests each you need about 500 requests per day), lower `free.rpd` to a handful, or back the model with providers that have larger budgets. Put the provider's documented limit on the route so the router never sends a request the upstream would refuse.
+> [!TIP]
+> **Example.** A free OpenRouter account allows about 50 requests per day on `:free` models (UNVERIFIED, it depends on purchased credits). With `free.rpd = 300` a single client could use that in minutes, so the provider's budget is the real limit and every other client sees `503 capacity_exhausted` once it is spent. Either add routes and keys until the pool covers the audience (for 100 daily clients at 5 requests each you need about 500 requests per day), lower `free.rpd` to a handful, or back the model with providers that have larger budgets. Put the provider's documented limit on the route so the router never sends a request the upstream would refuse.
 
 Tune from data: the Routing tab shows remaining daily budgets per provider and route, `usage_24h.rate_limited` (how often the upstream refused), and the number of free clients. A route with `rate_limited` above zero but a configured budget means your numbers are higher than the provider's real limits.
 

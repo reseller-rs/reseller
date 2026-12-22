@@ -2,7 +2,7 @@
 //!
 //! # Module map
 //!
-//! - [`web`]: HTTP router, static assets, and request dispatch.
+//! - [`web`]: HTTP router and request dispatch.
 //! - [`proxy`]: streaming upstream transport (JSON, SSE, multipart, WebSocket).
 //! - [`router`]: route selection, failover, provider budgets, and free-tier admission.
 //! - [`meter`]: request admission, usage accounting, and settlement.
@@ -18,6 +18,7 @@
 //! - [`stats`]: dashboards, usage series, and log retention.
 //! - [`config`] / [`db`] / [`error`]: settings, persistence, and the error type.
 pub mod api;
+mod assets;
 pub mod billing;
 pub mod config;
 pub mod db;

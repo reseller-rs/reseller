@@ -28,7 +28,7 @@ use crate::{
     identity::Identity,
     money,
 };
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -36,6 +36,38 @@ use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 pub const STRIPE: &str = "stripe";
 /// Method name for crypto payments through Payroof.
 pub const CRYPTO: &str = "crypto";
+
+/// The payment provider behind a webhook path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Webhook {
+    Stripe,
+    Payroof,
+    Apple,
+    Google,
+}
+
+impl Webhook {
+    /// The provider that calls `path`.
+    pub fn of(path: &str) -> Option<Self> {
+        match path {
+            "/webhooks/stripe" => Some(Self::Stripe),
+            payroof::WEBHOOK_PATH => Some(Self::Payroof),
+            "/webhooks/apple" => Some(Self::Apple),
+            store::google::WEBHOOK_PATH => Some(Self::Google),
+            _ => None,
+        }
+    }
+
+    /// Verifies and applies one notification.
+    pub async fn handle(self, app: &App, headers: &HeaderMap, body: &[u8]) -> Result<Value> {
+        match self {
+            Self::Stripe => stripe::webhook(app, headers, body).await,
+            Self::Payroof => payroof::webhook(app, headers, body).await,
+            Self::Apple => store::apple::webhook(app, body).await,
+            Self::Google => store::google::webhook(app, headers, body).await,
+        }
+    }
+}
 
 /// Payment methods currently available to customers, card first.
 pub fn methods(config: &Config) -> Vec<&'static str> {

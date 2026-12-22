@@ -1,210 +1,86 @@
-//! HTTP router: health probes, embedded dashboards and theme files, and
-//! dispatch to the management APIs, payment webhooks, and the upstream proxy.
+//! Dispatch of the API paths: which handler serves a path, which rate limits
+//! guard it, and the client address they are charged to.
 use crate::{
     App, api,
     config::ClientIp,
     error::{Error, Result},
-    identity, mcp, oauth, payments, proxy, security, stats, theme,
+    identity, mcp, oauth,
+    payments::Webhook,
+    proxy, security, stats,
 };
 use axum::{
-    Json, Router,
+    Json,
     body::{Body, to_bytes},
-    extract::{ConnectInfo, Path, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, Request, header},
+    extract::{ConnectInfo, State},
+    http::{HeaderMap, Method, Request},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{any, get},
 };
 use serde_json::json;
-use std::{convert::Infallible, net::IpAddr, net::SocketAddr, time::Duration};
-use tower_http::{
-    cors::{AllowOrigin, Any, CorsLayer},
-    set_header::SetResponseHeaderLayer,
+use std::{
+    convert::Infallible,
+    net::{IpAddr, SocketAddr},
+    time::Duration,
 };
 
 const WEBHOOK_BODY_LIMIT: usize = 1024 * 1024;
 const EVENTS_INTERVAL: Duration = Duration::from_secs(5);
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-     connect-src 'self'; img-src 'self' data: https:; font-src 'self'; frame-ancestors 'none'; \
-     base-uri 'none'; \
-     form-action 'self'";
 
-/// Builds the application router. CORS is read once here, so CORS changes
-/// require a restart.
-pub async fn router(app: App) -> Router {
-    let (cors_origin, https) = {
-        let config = app.config().await;
-        (
-            config.cors_origin.clone(),
-            config.public_url.starts_with("https://"),
-        )
-    };
-    let app_state = app.clone();
-    let mut router = Router::new()
-        .route("/healthz", get(health))
-        .route("/readyz", get(ready))
-        .route("/", get(page))
-        .route("/workspace", get(page))
-        .route("/workspace/", get(page))
-        .route("/docs", get(page))
-        .route("/docs/", get(page))
-        .route("/terms", get(page))
-        .route("/privacy", get(page))
-        .route("/oauth/authorize", get(page))
-        .route("/admin", get(page))
-        .route("/admin/", get(page))
-        .route(
-            "/assets/theme.css",
-            get(|State(app): State<App>| async move { theme::stylesheet(&app).await }),
-        )
-        .route(
-            "/theme/{*path}",
-            get(
-                |State(app): State<App>, Path(path): Path<String>| async move {
-                    theme::file(&app, &path).await
-                },
-            ),
-        )
-        .route(
-            "/assets/app.js",
-            get(|| {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../assets/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/theme.js",
-            get(|| {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../assets/theme.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/style.css",
-            get(|| {
-                asset(
-                    "text/css; charset=utf-8",
-                    include_bytes!("../assets/style.css"),
-                )
-            }),
-        )
-        .route(
-            "/assets/favicon.svg",
-            get(|| asset("image/svg+xml", include_bytes!("../assets/favicon.svg"))),
-        )
-        .route(
-            "/assets/favicon-32.png",
-            get(|| asset("image/png", include_bytes!("../assets/favicon-32.png"))),
-        )
-        .fallback(dispatch)
-        .with_state(app);
-    let mut headers = vec![
-        (header::CACHE_CONTROL, "no-store"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
-    ];
-    if https {
-        headers.push((header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"));
+/// The handler that serves a path outside the page routes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Endpoint {
+    /// Payment provider notifications.
+    Webhook(Webhook),
+    /// Issues signup challenges, on a rate limit of their own.
+    SignupChallenge,
+    /// The customer API.
+    Customer,
+    /// The administrator API.
+    Admin,
+    /// The administrator's live overview.
+    AdminEvents,
+    Mcp,
+    /// The API behind the OAuth consent page.
+    Consent,
+    /// Discovery, the model list, and the upstream routes.
+    V1,
+    Unknown,
+}
+
+impl Endpoint {
+    fn of(path: &str) -> Self {
+        let mut segments = path.strip_prefix('/').unwrap_or(path).split('/');
+        let head = [
+            segments.next().unwrap_or_default(),
+            segments.next().unwrap_or_default(),
+        ];
+        match (path, head) {
+            ("/v1/signup/challenge", _) => Self::SignupChallenge,
+            ("/admin/api/events", _) => Self::AdminEvents,
+            ("/oauth/api/authorize", _) => Self::Consent,
+            (_, ["v1", "keys" | "account" | "plans" | "signup"]) => Self::Customer,
+            (_, ["v1", _]) => Self::V1,
+            (_, ["admin", "api"]) => Self::Admin,
+            ("/mcp", _) => Self::Mcp,
+            _ => Webhook::of(path).map_or(Self::Unknown, Self::Webhook),
+        }
     }
-    // The OAuth discovery and token endpoints allow any origin (browser-based
-    // MCP clients), independently of `cors_origin`, so they sit outside its layer.
-    let mut public = Router::new()
-        .route("/.well-known/{*rest}", any(oauth_public))
-        .route("/oauth/token", any(oauth_public))
-        .route("/oauth/register", any(oauth_public))
-        .route("/oauth/revoke", any(oauth_public))
-        .with_state(app_state)
-        .layer(public_cors());
-    for (name, value) in headers {
-        router = router.layer(SetResponseHeaderLayer::overriding(
-            name.clone(),
-            HeaderValue::from_static(value),
-        ));
-        public = public.layer(SetResponseHeaderLayer::overriding(
-            name,
-            HeaderValue::from_static(value),
-        ));
+
+    /// Whether requests count against the per-IP management rate limit.
+    fn is_management(self) -> bool {
+        matches!(
+            self,
+            Self::Customer | Self::Admin | Self::AdminEvents | Self::Mcp | Self::Consent
+        )
     }
-    if !cors_origin.is_empty() {
-        router = router.layer(cors(&cors_origin));
+
+    /// Whether the endpoint reads credentials, so failed guesses count
+    /// against the per-IP budget.
+    fn takes_credentials(self) -> bool {
+        self.is_management() || matches!(self, Self::V1 | Self::SignupChallenge)
     }
-    router.merge(public)
-}
-
-/// Any origin, no credentials: the metadata, registration, token and
-/// revocation endpoints carry no cookies and need no ambient authority.
-fn public_cors() -> CorsLayer {
-    CorsLayer::new()
-        .allow_origin(AllowOrigin::from(Any))
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-        .allow_headers([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            HeaderName::from_static("mcp-protocol-version"),
-        ])
-        .max_age(Duration::from_secs(600))
-}
-
-async fn oauth_public(
-    State(app): State<App>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request<Body>,
-) -> Response {
-    let source = app.config().await.client_ip;
-    let ip = client_ip(peer, req.headers(), source).to_string();
-    crate::oauth::serve_public(&app, req, &ip).await
-}
-
-fn cors(origin: &str) -> CorsLayer {
-    let origin = if origin == "*" {
-        AllowOrigin::from(Any)
-    } else {
-        AllowOrigin::exact(origin.parse().expect("cors_origin is validated at load"))
-    };
-    CorsLayer::new()
-        .allow_origin(origin)
-        .allow_methods(Any)
-        .allow_headers([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            HeaderName::from_static("x-api-key"),
-            HeaderName::from_static("x-admin-token"),
-            HeaderName::from_static("mcp-protocol-version"),
-            HeaderName::from_static("mcp-method"),
-            HeaderName::from_static("mcp-name"),
-        ])
-        .expose_headers([
-            HeaderName::from_static("x-request-id"),
-            HeaderName::from_static("x-key-prefix"),
-            HeaderName::from_static("x-account-balance-usd"),
-            HeaderName::from_static("x-ratelimit-limit-requests"),
-            HeaderName::from_static("x-ratelimit-remaining-requests"),
-            HeaderName::from_static("x-ratelimit-reset-requests"),
-            HeaderName::from_static("ratelimit"),
-            HeaderName::from_static("ratelimit-policy"),
-            HeaderName::from_static("retry-after-ms"),
-            header::RETRY_AFTER,
-            header::WWW_AUTHENTICATE,
-        ])
-}
-
-async fn asset(content_type: &'static str, bytes: &'static [u8]) -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, content_type)], bytes)
-}
-
-async fn page(State(app): State<App>) -> impl IntoResponse {
-    theme::page(&app).await
-}
-
-async fn health() -> Json<serde_json::Value> {
-    Json(json!({"status": "ok", "service": "reseller"}))
 }
 
 fn discovery() -> serde_json::Value {
@@ -291,18 +167,10 @@ fn unknown_url(method: &Method, path: &str) -> Error {
     Error::not_found("unknown_url", format!("Invalid URL ({method} {path})"))
 }
 
-async fn ready(State(app): State<App>) -> Result<Json<serde_json::Value>> {
-    sqlx::query("SELECT 1").execute(&app.db).await?;
-    Ok(Json(json!({"status": "ready"})))
-}
-
-/// Client address. Behind a trusted proxy, `CF-Connecting-IP` wins, then the
-/// rightmost `X-Forwarded-For` entry, the one the proxy itself appends.
-/// Entries further left are client-controlled.
 /// The client address from the one configured source, falling back to the
 /// TCP peer when that header is missing or malformed. Other forwarding
 /// headers are never read, so clients cannot choose their address.
-fn client_ip(peer: SocketAddr, headers: &HeaderMap, source: ClientIp) -> IpAddr {
+pub(super) fn client_ip(peer: SocketAddr, headers: &HeaderMap, source: ClientIp) -> IpAddr {
     let parse = |v: &str| v.trim().parse::<IpAddr>().ok();
     match source {
         ClientIp::Peer => None,
@@ -321,66 +189,33 @@ fn client_ip(peer: SocketAddr, headers: &HeaderMap, source: ClientIp) -> IpAddr 
     .unwrap_or_else(|| peer.ip())
 }
 
-async fn dispatch(
+/// Serves every path without a route of its own.
+pub(super) async fn dispatch(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request<Body>,
 ) -> Response {
-    route(app, peer, req)
+    guard(app, peer, req)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn route(app: App, peer: SocketAddr, req: Request<Body>) -> Result<Response> {
-    let path = req.uri().path().to_owned();
-    let method = req.method().clone();
+/// Applies the per-IP rate limits around [`serve`].
+async fn guard(app: App, peer: SocketAddr, req: Request<Body>) -> Result<Response> {
+    let endpoint = Endpoint::of(req.uri().path());
     let ip = client_ip(peer, req.headers(), app.config().await.client_ip).to_string();
-    let is_api = |prefix: &str| path == prefix || path.starts_with(&format!("{prefix}/"));
-
-    if method == Method::POST
-        && (path == "/webhooks/stripe"
-            || path == payments::payroof::WEBHOOK_PATH
-            || path == "/webhooks/apple"
-            || path == "/webhooks/google")
-    {
-        let (parts, body) = req.into_parts();
-        let body = to_bytes(body, WEBHOOK_BODY_LIMIT)
-            .await
-            .map_err(|_| Error::too_large("Webhook too large"))?;
-        let handled = match path.as_str() {
-            "/webhooks/stripe" => payments::stripe::webhook(&app, &parts.headers, &body).await?,
-            "/webhooks/apple" => payments::store::apple::webhook(&app, &body).await?,
-            "/webhooks/google" => {
-                payments::store::google::webhook(&app, &parts.headers, &body).await?
-            }
-            _ => payments::payroof::webhook(&app, &parts.headers, &body).await?,
-        };
-        return Ok(Json(handled).into_response());
-    }
-    let management = [
-        "/v1/keys",
-        "/v1/account",
-        "/v1/plans",
-        "/v1/signup",
-        "/mcp",
-        "/oauth/api",
-    ]
-    .into_iter()
-    .any(is_api)
-        || path.starts_with("/admin/api/");
-    // Signup challenges have their own, tighter per-IP budget.
-    if management && path != "/v1/signup/challenge" {
+    if endpoint.is_management() {
         security::management(&app, &ip).await?;
     }
     // Credentialed requests: refuse before any database lookup once this IP
     // has exhausted its invalid-credential budget.
-    let credentialed = (management || path.starts_with("/v1/"))
+    let credentialed = endpoint.takes_credentials()
         && (identity::token(req.headers()).is_some()
             || req.headers().contains_key("x-admin-token"));
     if credentialed {
         security::check_auth_failures(&app, &ip).await?;
     }
-    let result = serve(&app, req, &path, &method, &ip).await;
+    let result = serve(&app, endpoint, req, &ip).await;
     if credentialed
         && let Err(e) = &result
         && security::is_auth_failure(e)
@@ -390,48 +225,43 @@ async fn route(app: App, peer: SocketAddr, req: Request<Body>) -> Result<Respons
     result
 }
 
-async fn serve(
-    app: &App,
-    req: Request<Body>,
-    path: &str,
-    method: &Method,
-    ip: &str,
-) -> Result<Response> {
-    let is_api = |prefix: &str| path == prefix || path.starts_with(&format!("{prefix}/"));
-    if path == "/admin/api/events" && method == Method::GET {
-        return admin_events(app.clone(), req.headers().clone()).await;
-    }
-    if path == "/mcp" {
-        return mcp::handle(app, req, ip).await;
-    }
-    if path == "/oauth/api/authorize" {
-        return match *method {
+async fn serve(app: &App, endpoint: Endpoint, req: Request<Body>, ip: &str) -> Result<Response> {
+    let path = req.uri().path().to_owned();
+    let method = req.method().clone();
+    match endpoint {
+        Endpoint::Webhook(webhook) if method == Method::POST => {
+            let (parts, body) = req.into_parts();
+            let body = to_bytes(body, WEBHOOK_BODY_LIMIT)
+                .await
+                .map_err(|_| Error::too_large("Webhook too large"))?;
+            Ok(Json(webhook.handle(app, &parts.headers, &body).await?).into_response())
+        }
+        Endpoint::AdminEvents if method == Method::GET => {
+            admin_events(app.clone(), req.headers().clone()).await
+        }
+        Endpoint::Mcp => mcp::handle(app, req, ip).await,
+        Endpoint::Consent => match method {
             Method::GET => oauth::authorize_info(app, req).await,
             Method::POST => oauth::authorize_decide(app, req, ip).await,
             _ => Err(Error::method_not_allowed("GET, POST", "Use GET or POST")),
-        };
-    }
-    if path.starts_with("/admin/api/") {
-        return Ok(Json(api::admin(app, req, ip).await?).into_response());
-    }
-    if ["/v1/keys", "/v1/account", "/v1/plans", "/v1/signup"]
-        .into_iter()
-        .any(is_api)
-    {
-        return Ok(Json(api::customer(app, req, ip).await?).into_response());
-    }
-    if path == "/v1" || path.starts_with("/v1/") {
-        return match v1_route(method, path) {
+        },
+        Endpoint::Admin | Endpoint::AdminEvents => {
+            Ok(Json(api::admin(app, req, ip).await?).into_response())
+        }
+        Endpoint::Customer | Endpoint::SignupChallenge => {
+            Ok(Json(api::customer(app, req, ip).await?).into_response())
+        }
+        Endpoint::V1 => match v1_route(&method, &path) {
             V1::Discovery => Ok(Json(discovery()).into_response()),
             V1::Proxy => proxy::handle(app.clone(), req, ip.to_owned()).await,
             V1::Method(allow) => Err(Error::method_not_allowed(
                 allow,
                 format!("Method {method} is not allowed for {path}. Use {allow}."),
             )),
-            V1::Unknown => Err(unknown_url(method, path)),
-        };
+            V1::Unknown => Err(unknown_url(&method, &path)),
+        },
+        Endpoint::Webhook(_) | Endpoint::Unknown => Err(unknown_url(&method, &path)),
     }
-    Err(unknown_url(method, path))
 }
 
 /// Server-sent overview snapshots for the console. The token is re-checked
@@ -571,5 +401,29 @@ mod tests {
             client_ip(peer, &garbage, ClientIp::CfConnectingIp),
             peer.ip()
         );
+    }
+
+    #[test]
+    fn paths_map_to_their_endpoint() {
+        for (path, endpoint) in [
+            ("/webhooks/stripe", Endpoint::Webhook(Webhook::Stripe)),
+            ("/webhooks/other", Endpoint::Unknown),
+            ("/v1/signup", Endpoint::Customer),
+            ("/v1/signup/challenge", Endpoint::SignupChallenge),
+            ("/v1/keys/k1/rotate", Endpoint::Customer),
+            ("/v1/keyscan", Endpoint::V1),
+            ("/v1", Endpoint::V1),
+            ("/v1/models", Endpoint::V1),
+            ("/v10/models", Endpoint::Unknown),
+            ("/admin/api/overview", Endpoint::Admin),
+            ("/admin/api/events", Endpoint::AdminEvents),
+            ("/admin/other", Endpoint::Unknown),
+            ("/mcp", Endpoint::Mcp),
+            ("/mcp/x", Endpoint::Unknown),
+            ("/oauth/api/authorize", Endpoint::Consent),
+            ("/", Endpoint::Unknown),
+        ] {
+            assert_eq!(Endpoint::of(path), endpoint, "{path}");
+        }
     }
 }

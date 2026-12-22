@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 386" width="1010" height="386" role="img" aria-labelledby="t d" font-family="ui-sans-serif,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <title id="t">Automatic failover</title>
+  <desc id="d">A request is rate limited on route 1, fails with a server error on route 2, and is answered by route 3. The client sees a single successful response.</desc>
+  <style>
+    .card{fill:#181b21;stroke:#2f3540}.t{fill:#e8eaee;font-weight:600;font-size:17px}.s{fill:#a0a7b3;font-size:13.5px}
+    .h{fill:#a0a7b3;font-size:12.5px;letter-spacing:1.4px;font-weight:600}.ok{fill:#9fe05a}.bad{fill:#ff8b8b}.wait{fill:#ffc35c}.acc{fill:#8b9dff}
+    @media (prefers-reduced-motion:no-preference){
+      .a1,.a2,.a3{animation:show1 8s ease-out infinite}.a2{animation-name:show2}.a3{animation-name:show3}
+      .draw{stroke-dasharray:100}
+    }
+    @keyframes show1{0%,4%{opacity:0}10%,94%{opacity:1}100%{opacity:0}}
+    @keyframes show2{0%,28%{opacity:0}34%,94%{opacity:1}100%{opacity:0}}
+    @keyframes show3{0%,52%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
+  </style>
+  <rect width="1010" height="386" rx="18" fill="#0f1115"/>
+  <text x="40" y="46" class="h" text-anchor="start">ONE REQUEST, THREE ATTEMPTS</text>
+  <rect x="40" y="150" width="190" height="90" rx="12" class="card" />
+  <text x="62" y="190" class="t" text-anchor="start">Request</text>
+  <text x="62" y="214" class="s" text-anchor="start">model: free</text>
+  <path d="M230 195C310 195 310 97 390 97" fill="none" stroke="#2f3540" stroke-width="2"/>
+  <g class="a1"><path d="M230 195C310 195 310 97 390 97" fill="none" stroke="#ff8b8b" stroke-width="3" pathLength="100" class="draw"/>
+  <rect x="390" y="62" width="580" height="70" rx="12" fill="#181b21" stroke="#ff8b8b" stroke-opacity=".7"/></g>
+  <text x="414" y="104" class="t">Route 1</text>
+  <g class="a1"><circle cx="528" cy="97" r="6" class="bad"/><text x="546" y="103" class="bad" font-size="15.5" font-weight="600">429 rate limited</text>
+  <text x="712" y="103" class="s">cools down until the upstream hint</text></g>
+  <path d="M230 195C310 195 310 195 390 195" fill="none" stroke="#2f3540" stroke-width="2"/>
+  <g class="a2"><path d="M230 195C310 195 310 195 390 195" fill="none" stroke="#ff8b8b" stroke-width="3" pathLength="100" class="draw"/>
+  <rect x="390" y="160" width="580" height="70" rx="12" fill="#181b21" stroke="#ff8b8b" stroke-opacity=".7"/></g>
+  <text x="414" y="202" class="t">Route 2</text>
+  <g class="a2"><circle cx="528" cy="195" r="6" class="bad"/><text x="546" y="201" class="bad" font-size="15.5" font-weight="600">503 server error</text>
+  <text x="712" y="201" class="s">one step toward an open circuit</text></g>
+  <path d="M230 195C310 195 310 293 390 293" fill="none" stroke="#2f3540" stroke-width="2"/>
+  <g class="a3"><path d="M230 195C310 195 310 293 390 293" fill="none" stroke="#9fe05a" stroke-width="3" pathLength="100" class="draw"/>
+  <rect x="390" y="258" width="580" height="70" rx="12" fill="#181b21" stroke="#9fe05a" stroke-opacity=".7"/></g>
+  <text x="414" y="300" class="t">Route 3</text>
+  <g class="a3"><circle cx="528" cy="293" r="6" class="ok"/><text x="546" y="299" class="ok" font-size="15.5" font-weight="600">200 OK</text>
+  <text x="712" y="299" class="s">answers the client</text></g>
+  <text x="40" y="360" class="s" text-anchor="start">The client sees one normal answer that names your public model. Attempts are recorded for the operator only.</text>
+</svg>

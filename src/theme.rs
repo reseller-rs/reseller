@@ -7,7 +7,7 @@
 //! - `theme.css`: appended to `/assets/theme.css` after the branding CSS.
 //! - Any image, font, or text file, served at `/theme/<path>`. Use these for
 //!   files such as a `logo_url`.
-use crate::{App, config::Config};
+use crate::{App, assets, config::Config};
 use axum::{
     body::Body,
     http::{HeaderValue, StatusCode, header},
@@ -133,6 +133,7 @@ pub fn render(template: &str, config: &Config) -> String {
     };
     [
         ("{{favicon_links}}", favicon),
+        ("{{module_preloads}}", assets::module_preloads()),
         ("{{footer_links}}", links),
         ("{{branding_json}}", data),
         ("{{title}}", escape(&title)),

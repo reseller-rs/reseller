@@ -26,14 +26,14 @@ use crate::{
 use serde_json::Value;
 
 /// Routes whose JSON body carries a reasoning level.
-pub fn applies(path: &str) -> bool {
+fn applies(path: &str) -> bool {
     matches!(path, "/v1/chat/completions" | "/v1/responses")
 }
 
 /// The level a request asked for, and whether it used the nested
 /// `reasoning.effort` form.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Requested {
+struct Requested {
     pub level: String,
     pub nested: bool,
 }
@@ -43,7 +43,7 @@ fn invalid_type(param: &'static str) -> Error {
 }
 
 /// Reads the requested level. `reasoning_effort` wins over `reasoning.effort`.
-pub fn requested(body: &Value) -> Result<Option<Requested>> {
+fn requested(body: &Value) -> Result<Option<Requested>> {
     match body.get("reasoning_effort") {
         None | Some(Value::Null) => {}
         Some(Value::String(level)) => {
@@ -96,7 +96,7 @@ fn higher(level: &str, than: &str) -> bool {
 /// Applies the policy for `model` to `body`. `free` (a free model) caps the
 /// level, and `strict` turns an unsupported level into a 400 (the first
 /// route) rather than mapping it down (later attempts).
-pub fn apply(
+fn apply(
     body: &mut Value,
     path: &str,
     config: &Config,
@@ -170,6 +170,51 @@ fn write(body: &mut Value, path: &str, nested: bool, level: Option<&str>) {
         }
     } else {
         object.insert("reasoning_effort".into(), level.into());
+    }
+}
+
+/// The reasoning effort of one request. The policy is applied again for the
+/// upstream model of each attempt, always from the effort the client asked for.
+pub struct Policy {
+    path: String,
+    original: Option<Requested>,
+    /// Requests to free models are capped at `reasoning.free_effort`.
+    free: bool,
+}
+
+impl Policy {
+    /// Reads the effort of a request, or `None` for a path without one.
+    pub fn read(path: &str, body: &Value, free: bool) -> Result<Option<Self>> {
+        if !applies(path) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            path: path.to_owned(),
+            original: requested(body)?,
+            free,
+        }))
+    }
+
+    /// Fails when `model` does not support the effort the client asked for.
+    pub fn check(&self, config: &Config, model: &str, body: &Value) -> Result<()> {
+        self.write(config, model, &mut body.clone(), true)
+    }
+
+    /// Sets the effort for `model`. A level it lacks maps down.
+    pub fn apply(&self, config: &Config, model: &str, body: &mut Value) -> Result<()> {
+        self.write(config, model, body, false)
+    }
+
+    fn write(&self, config: &Config, model: &str, body: &mut Value, strict: bool) -> Result<()> {
+        apply(
+            body,
+            &self.path,
+            config,
+            model,
+            self.original.as_ref(),
+            self.free,
+            strict,
+        )
     }
 }
 

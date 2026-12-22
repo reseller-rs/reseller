@@ -1,6 +1,6 @@
 //! The public model catalog: which models callers see, what each one does,
 //! and the routes that serve it.
-use super::{Budget, Config, Provider};
+use super::{Budget, Config, Provider, Routing};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -155,6 +155,18 @@ impl Model {
     pub fn answers_to(&self, name: &str) -> bool {
         self.id.eq_ignore_ascii_case(name)
             || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+    }
+
+    /// Attempts a request may make on routes that are not a fallback.
+    pub fn primary_attempts(&self, routing: &Routing) -> usize {
+        let routes = self.routes.iter().filter(|r| !r.fallback).count();
+        routes.min(usize::try_from(routing.max_attempts).unwrap_or(usize::MAX))
+    }
+
+    /// Attempts a request may make on fallback routes, on top of
+    /// [`Model::primary_attempts`].
+    pub fn fallback_attempts(&self) -> usize {
+        self.routes.iter().filter(|r| r.fallback).count()
     }
 
     /// The capability, input and output modalities of this entry. Explicit

@@ -456,4 +456,18 @@ mod tests {
             .exceeds_limit()
         );
     }
+
+    #[test]
+    fn failures_fall_through_to_the_next_route() {
+        let retries = |code: u16| Outcome::of(Some(code), None).retries();
+        for code in [
+            400, 401, 402, 403, 404, 408, 409, 413, 422, 425, 429, 500, 502, 503, 504,
+        ] {
+            assert!(retries(code), "{code}");
+        }
+        for code in [200, 301, 405, 415] {
+            assert!(!retries(code), "{code}");
+        }
+        assert!(Outcome::of(None, None).retries());
+    }
 }

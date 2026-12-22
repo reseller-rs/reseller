@@ -25,6 +25,17 @@ Every generation is handled like a normal `/v1` request: free models stay unbill
 | Generated media | Returned inline only | Returned inline and saved to disk |
 | Best for | Claude, ChatGPT, Cursor, VS Code, and hosted agents | Desktop and coding agents (the more secure option) |
 
+```text
+ Does the client support remote MCP servers with OAuth?
+        │ yes                              │ no
+        ▼                                  ▼
+ add https://HOST/mcp            Can it run a local command?
+ and sign in in the browser           │ yes              │ no
+                                      ▼                  ▼
+                              reseller mcp --url    remote endpoint with
+                              https://HOST          an Authorization header
+```
+
 ## Remote endpoint
 
 `POST https://HOST/mcp` is a stateless Streamable HTTP server.
@@ -61,6 +72,30 @@ claude mcp add --transport http reseller https://HOST/mcp \
 ```
 
 Set `[mcp].oauth = false` to turn the OAuth endpoints off. Static bearer tokens keep working.
+
+```text
+ client                         reseller                         browser
+   │  POST /mcp                    │                                │
+   │──────────────────────────────▶│                                │
+   │  401 + WWW-Authenticate       │                                │
+   │◀──────────────────────────────│                                │
+   │  read /.well-known metadata   │                                │
+   │──────────────────────────────▶│                                │
+   │  POST /oauth/register         │                                │
+   │──────────────────────────────▶│                                │
+   │  open the consent page        │                                │
+   │───────────────────────────────┼───────────────────────────────▶│
+   │                               │  sign in or sign up, allow     │
+   │                               │◀───────────────────────────────│
+   │  authorization code           │                                │
+   │◀──────────────────────────────┼────────────────────────────────│
+   │  POST /oauth/token (PKCE)     │                                │
+   │──────────────────────────────▶│                                │
+   │  access and refresh token     │                                │
+   │◀──────────────────────────────│                                │
+   │  POST /mcp with the token     │                                │
+   │──────────────────────────────▶│                                │
+```
 
 ### Protocol versions
 

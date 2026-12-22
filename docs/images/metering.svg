@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 376" width="1000" height="376" role="img" aria-labelledby="t d" font-family="ui-sans-serif,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <title id="t">Hold, then settle</title>
+  <desc id="d">A 10 dollar balance. While a request is in flight 2 dollars are held. When it settles, only the actual cost of 50 cents is debited and the hold is released.</desc>
+  <style>
+    .card{fill:#181b21;stroke:#2f3540}.t{fill:#e8eaee;font-weight:600;font-size:17px}.s{fill:#a0a7b3;font-size:13.5px}
+    .h{fill:#a0a7b3;font-size:12.5px;letter-spacing:1.4px;font-weight:600}.ok{fill:#9fe05a}.bad{fill:#ff8b8b}.wait{fill:#ffc35c}.acc{fill:#8b9dff}
+    @media (prefers-reduced-motion:no-preference){
+      .m1,.m2,.m3{animation:s1 9s ease-in-out infinite}.m2{animation-name:s2}.m3{animation-name:s3}.held{animation:pulse 1.4s ease-in-out infinite}
+    }
+    @keyframes s1{0%,30%{opacity:1}36%,96%{opacity:.35}100%{opacity:1}}
+    @keyframes s2{0%,30%{opacity:.35}36%,63%{opacity:1}69%,100%{opacity:.35}}
+    @keyframes s3{0%,63%{opacity:.35}69%,94%{opacity:1}100%{opacity:.35}}
+    @keyframes pulse{50%{opacity:.6}}
+  </style>
+  <rect width="1000" height="376" rx="18" fill="#0f1115"/>
+  <text x="60" y="46" class="h" text-anchor="start">ACCOUNT BALANCE OVER ONE REQUEST</text>
+  <g class="m1">
+  <text x="60" y="86" class="t" text-anchor="start">1  Before</text>
+  <text x="940" y="86" class="s" text-anchor="end">Balance $10.00</text>
+  <rect x="60" y="98" width="880" height="26" rx="8" fill="#1d2128" stroke="#2f3540"/>
+  <rect x="60" y="98" width="880" height="26" rx="8" fill="#9fe05a"/>
+  <text x="74" y="116" font-size="13" font-weight="700" fill="#17220c">spendable $10.00</text>
+  </g>
+  <g class="m2">
+  <text x="60" y="174" class="t" text-anchor="start">2  In flight</text>
+  <text x="940" y="174" class="s" text-anchor="end">$2.00 held: the worst case of this request</text>
+  <rect x="60" y="186" width="880" height="26" rx="8" fill="#1d2128" stroke="#2f3540"/>
+  <rect x="60" y="186" width="704" height="26" rx="8" fill="#9fe05a"/>
+  <rect x="767" y="186" width="173" height="26" rx="8" fill="#ffc35c" class="held"/>
+  <text x="852" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="#2b1d00">held</text>
+  <text x="74" y="204" font-size="13" font-weight="700" fill="#17220c">spendable $8.00</text>
+  </g>
+  <g class="m3">
+  <text x="60" y="262" class="t" text-anchor="start">3  Settled</text>
+  <text x="940" y="262" class="s" text-anchor="end">$0.50 debited, the rest of the hold is released</text>
+  <rect x="60" y="274" width="880" height="26" rx="8" fill="#1d2128" stroke="#2f3540"/>
+  <rect x="60" y="274" width="836" height="26" rx="8" fill="#9fe05a"/>
+  <text x="74" y="292" font-size="13" font-weight="700" fill="#17220c">spendable $9.50</text>
+  </g>
+  <text x="60" y="350" class="s" text-anchor="start">A second request at step 2 is checked against $8.00, so parallel requests cannot overdraw the account.</text>
+</svg>

@@ -223,6 +223,9 @@ public_url = "http://localhost:56787"
 # Signup challenges per client IP per minute. Default: 10.
 # challenges_per_minute = 10
 
+# OAuth client registrations per client IP per hour. Default: 30.
+# oauth_registrations_per_hour = 30
+
 # Hours after signup during which an account's spending is capped per rolling
 # 24 hours, so a fresh purchase cannot be burned in one evening and then
 # refunded. 0 disables the cap. Default: 48.
