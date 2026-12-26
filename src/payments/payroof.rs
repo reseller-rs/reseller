@@ -1,7 +1,8 @@
 //! Payroof crypto payments.
 //!
 //! Each order is a Payroof *reference* with its own deposit address per EVM
-//! chain.
+//! chain. Payroof stops watching an address that was never paid after some days
+//! (at least one), which is longer than any quote is valid.
 //!
 //! At checkout, the order is quoted once per accepted asset:
 //!
@@ -9,7 +10,7 @@
 //! - Native coins, at the current USD rate.
 //!
 //! Quotes stay fixed for `quote_ttl_minutes`. Payroof posts signed `seen` and
-//! `confirmed` webhooks. Confirmed transfers are valued against their quote.
+//! `confirmed` webhooks, and `orphaned` when a reorg takes a `seen` back. Confirmed transfers are valued against their quote.
 //! The order is paid once the confirmed value covers the price, within the
 //! configured underpayment tolerance. Payments in several assets, or several
 //! transfers, add up.
@@ -168,8 +169,8 @@ pub fn verify(secret: &str, timestamp: &str, signature: &str, body: &[u8], now: 
 
 /// Calls the Payroof API with the project token.
 ///
-/// A 429 or 503 response maps to a 503 error. Any other failure maps to a 502
-/// error.
+/// A server that is busy or takes no new addresses maps to a 503 error. Any
+/// other failure maps to a 502 error.
 pub(super) async fn call(
     app: &App,
     config: &Payroof,
@@ -196,10 +197,16 @@ pub(super) async fn call(
         return Ok(value);
     }
     let code = value["error"].as_str().unwrap_or("unknown");
+    let full = code == "address_quota_exceeded";
     tracing::warn!(%status, code, path, "Payroof rejected request");
     Err(match status.as_u16() {
+        409 if full => {
+            unavailable("Crypto payments are temporarily unavailable. Try again shortly")
+        }
         401 | 403 => provider_error("The crypto payment provider rejected the project token"),
-        429 | 503 => unavailable("Crypto payments are temporarily unavailable. Try again shortly"),
+        429 | 503 | 507 => {
+            unavailable("Crypto payments are temporarily unavailable. Try again shortly")
+        }
         _ => provider_error("The crypto payment provider rejected the request"),
     })
 }
@@ -544,6 +551,14 @@ pub(super) struct Event {
     pub(super) address: String,
     pub(super) transaction: String,
     pub(super) amount: String,
+    pub(super) block: Block,
+}
+
+/// The block of a transfer.
+#[derive(Debug, Deserialize)]
+pub(super) struct Block {
+    /// RFC 3339 timestamp.
+    pub(super) time: chrono::DateTime<chrono::Utc>,
 }
 
 /// Reads a header as text, or returns an empty string when it is absent or
@@ -573,7 +588,9 @@ pub async fn webhook(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<Valu
     if !delivery.is_empty() && delivery != event.id {
         return Err(Error::bad("Payroof-Id does not match the event"));
     }
-    if event.project != settings.project || !matches!(event.event.as_str(), "seen" | "confirmed") {
+    if event.project != settings.project
+        || !matches!(event.event.as_str(), "seen" | "confirmed" | "orphaned")
+    {
         return Ok(json!({"received": true, "ignored": true}));
     }
     // The catalog is fetched before the write lock is taken. When it is
@@ -586,6 +603,11 @@ pub async fn webhook(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<Valu
     let mut tx = db::write(&app.db).await?;
     if !first_delivery(&mut tx, &format!("payroof:{}", event.id)).await? {
         return Ok(json!({"received": true, "duplicate": true}));
+    }
+    if event.event == "orphaned" {
+        take_back(&mut tx, &event.transfer).await?;
+        tx.commit().await?;
+        return Ok(json!({"received": true}));
     }
     if let Some(order) = sqlx::query("SELECT * FROM payments WHERE id=? AND provider='payroof'")
         .bind(&event.reference)
@@ -611,6 +633,18 @@ pub async fn webhook(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<Valu
     }
     tx.commit().await?;
     Ok(json!({"received": true}))
+}
+
+/// Forgets a transfer whose block a reorg removed. A confirmed transfer is final.
+/// The transfer may never have been recorded.
+async fn take_back(conn: &mut SqliteConnection, transfer: &str) -> Result<()> {
+    for sql in [
+        "DELETE FROM payment_transfers WHERE id=? AND status='seen'",
+        "DELETE FROM deposit_transfers WHERE id=? AND status='seen'",
+    ] {
+        sqlx::query(sql).bind(transfer).execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// Stores a transfer and, for a confirmed one, values it against its quote.
@@ -644,11 +678,10 @@ async fn record_transfer(
     if !confirmed {
         return Ok(());
     }
-    let transfer =
-        sqlx::query("SELECT payment_id,status,seen_at FROM payment_transfers WHERE id=?")
-            .bind(&event.transfer)
-            .fetch_one(&mut *conn)
-            .await?;
+    let transfer = sqlx::query("SELECT payment_id,status FROM payment_transfers WHERE id=?")
+        .bind(&event.transfer)
+        .fetch_one(&mut *conn)
+        .await?;
     if transfer.get::<String, _>("payment_id") != order_id {
         return Err(Error::bad("Transfer belongs to another order"));
     }
@@ -665,10 +698,10 @@ async fn record_transfer(
         (None, _) => (0, "unquoted_asset"),
         (_, None) => (0, "invalid_amount"),
         (Some(q), Some(amount)) => {
-            let seen_at: i64 = transfer.get("seen_at");
+            // Judged by the chain, however late the webhook arrives.
             let late = order
                 .get::<Option<i64>, _>("expires_at")
-                .is_some_and(|e| seen_at > e);
+                .is_some_and(|e| event.block.time.timestamp() > e);
             if q.get::<String, _>("chain") != event.chain
                 || !q
                     .get::<String, _>("address")
@@ -741,7 +774,7 @@ pub async fn status(app: &App) -> Result<Value> {
         "webhook_secret_configured": !settings.webhook_secret.is_empty(),
         "webhook_url": webhook_url,
     });
-    if settings.project.is_empty() || settings.token.is_empty() {
+    if !settings.connected() {
         return Ok(out);
     }
     match call(app, settings, Method::GET, &project_path(settings), None).await {
@@ -776,8 +809,10 @@ pub async fn status(app: &App) -> Result<Value> {
 pub async fn register_webhook(app: &App) -> Result<Value> {
     let config = app.config().await;
     let settings = &config.payroof;
-    if settings.project.is_empty() || settings.token.is_empty() {
-        return Err(Error::bad("Set payroof.project and payroof.token first"));
+    if !settings.connected() {
+        return Err(Error::bad(
+            "Set payroof.api_url, payroof.project and payroof.token first",
+        ));
     }
     let webhook_url = format!("{}{WEBHOOK_PATH}", config.public_base());
     if !webhook_url.starts_with("https://") {

@@ -201,11 +201,18 @@ CREATE TABLE payment_transfers (
  seen_at INTEGER NOT NULL, confirmed_at INTEGER
 ) STRICT;
 CREATE INDEX payment_transfers_payment ON payment_transfers(payment_id,seen_at);
--- Standing Payroof deposit addresses: one row per account and chain. The
--- Payroof reference of an account is "acct-" followed by its id.
+-- Standing Payroof deposit addresses. The Payroof reference of an account is
+-- "acct-" followed by its id. Payroof stops watching addresses that were never
+-- paid at watch_until (NULL: never); the reference then gets a new index and new
+-- addresses. refreshed_at is when Payroof last confirmed them.
+CREATE TABLE deposit_references (
+ account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+ address_index INTEGER NOT NULL CHECK(address_index>=0),
+ watch_until INTEGER, refreshed_at INTEGER NOT NULL
+) STRICT;
+-- The current address of each account on each chain.
 CREATE TABLE deposit_addresses (
- account_id TEXT NOT NULL REFERENCES accounts(id), chain TEXT NOT NULL, address TEXT NOT NULL,
- created_at INTEGER NOT NULL,
+ account_id TEXT NOT NULL REFERENCES deposit_references(account_id), chain TEXT NOT NULL, address TEXT NOT NULL,
  PRIMARY KEY(account_id,chain)
 ) STRICT;
 -- On-chain transfers to a standing deposit address. status goes from seen to

@@ -267,7 +267,7 @@ Defaults appear in parentheses.
 | `[stripe]` | `secret_key`, `webhook_secret` |
 | `[apple]` | App Store purchases: `bundle_id`, `app_apple_id`, `environment` (`production` or `sandbox`), `issuer_id`, `key_id`, `private_key` (the `.p8` PEM), `api_url` (empty uses Apple's host for the environment), `consumption_reporting` (`false`) |
 | `[google]` | Google Play purchases: `package_name`, `service_account_json`, `pubsub_audience` (empty uses `<public_url>/webhooks/google`), `pubsub_service_account`, `refund_review` (`false`), `api_url`, `certs_url` |
-| `[payroof]` | Crypto payments: `deposits` (`false`), `deposit_eta_minutes` (`5`), `project`, `token`, `webhook_secret`, `stablecoins`, `native_coins`, `chains`, rate source, `quote_ttl_minutes`, and `underpayment_tolerance_pct` (`0.5`) |
+| `[payroof]` | Crypto payments: `api_url` (your Payroof server), `deposits` (`false`), `deposit_eta_minutes` (`5`), `project`, `token`, `webhook_secret`, `stablecoins`, `native_coins`, `chains`, rate source, `quote_ttl_minutes`, and `underpayment_tolerance_pct` (`0.5`) |
 
 ### Value formats
 
@@ -1274,7 +1274,7 @@ stripe listen --forward-to localhost:56787/webhooks/stripe
 
 ### Crypto (Payroof)
 
-[Payroof](https://payroof.top) watches EVM chains for payments to deterministic per-order addresses. It derives them from your watch-only key, so it can never move funds.
+[Payroof](https://payroof.github.io/payroof/) 0.7 or later watches EVM chains for payments to deterministic per-order addresses. It only knows public keys, so it can never move funds.
 
 Reseller accepts:
 
@@ -1283,9 +1283,9 @@ Reseller accepts:
 
 Both are accepted on every chain that your Payroof project watches, or on the `chains` allowlist.
 
-1. Create a Payroof project. Then set `payroof.project` and `payroof.token` in Settings. The token must be a `prf_...` token with the `references` and `webhooks` permissions.
-2. Set `public_url` to your public **https** origin. Open **Admin > Payments > Crypto payments setup** and click **Register webhook**. This subscribes `{public_url}/webhooks/payroof` to `seen` and `confirmed` events, and stores the signing secret. You can also paste the `whsec_...` secret of an existing webhook into `payroof.webhook_secret`.
-3. Crypto checkout is offered once the project, token, and webhook secret are set.
+1. Create a project on your Payroof server, with regular addresses (`bip32`) or deposit contracts (`create2`). Then set `payroof.api_url`, `payroof.project` and `payroof.token` in Settings. The token must be a `prf_...` token with the `references` and `webhooks` permissions.
+2. Set `public_url` to your public **https** origin. Open **Admin > Payments > Crypto payments setup** and click **Register webhook**. This subscribes `{public_url}/webhooks/payroof` to `seen` and `confirmed` events, and stores the signing secret. Payroof also sends `orphaned` when a chain reorganization removes a seen transfer, which is then forgotten. You can also paste the `whsec_...` secret of an existing webhook into `payroof.webhook_secret`.
+3. Crypto checkout is offered once the server, project, token, and webhook secret are set.
 
 At checkout, Reseller allocates the order's Payroof reference. It stores a quote for each accepted asset.
 
@@ -1295,7 +1295,7 @@ At checkout, Reseller allocates the order's Payroof reference. It stores a quote
 - Fixed `native_rates_usd` override the feed. Set `rate_source = "static"` to disable the feed.
 - Quotes hold for `quote_ttl_minutes`.
 
-With `payroof.deposits = true` (off by default), each account also has a standing deposit reference `acct-<account_id>`. `GET /v1/account` returns `top_up` with the addresses, assets, and `eta_minutes` (`payroof.deposit_eta_minutes`, default 5), plus `networks` (per chain: address, chain id, confirmations, accepted `tokens` with contract and decimals, explorer link templates) and `recent` deposits with a `state` of `confirming`, `credited`, or `not_credited`. A confirmed stablecoin transfer on an allowed chain credits the account once and never expires. Other assets are noted as `unsupported_asset` and not credited. An empty balance returns `402 insufficient_quota` with these instructions.
+With `payroof.deposits = true` (off by default), each account also has a standing deposit reference `acct-<account_id>`. `GET /v1/account` returns `top_up` with the addresses, assets, and `eta_minutes` (`payroof.deposit_eta_minutes`, default 5), plus `networks` (per chain: address, chain id, confirmations, accepted `tokens` with contract and decimals, explorer link templates) and `recent` deposits with a `state` of `confirming`, `credited`, or `not_credited`. A confirmed stablecoin transfer on an allowed chain credits the account once. Payroof watches addresses that were never paid for a limited time (7 days by default): `watch_until` tells until when, and asking for the account again extends it. The first deposit that Payroof keeps for good makes the addresses permanent (`watch_until` is `null`). Other assets are noted as `unsupported_asset` and not credited. An empty balance returns `402 insufficient_quota` with these instructions.
 
 The payment dialog shows each asset, network, amount, and deposit address. It updates itself until the order is paid.
 
@@ -1304,12 +1304,12 @@ Webhooks are verified before parsing. The check is HMAC-SHA256 with the decoded 
 - `seen` records the transfer.
 - `confirmed` values the transfer against its quote (`amount / quoted amount * price`).
 - Several transfers or assets add up. The order is paid once the confirmed value covers the price minus `underpayment_tolerance_pct`.
-- Transfers in unquoted assets, transfers to a different address, and native coins first seen after the quote expired are recorded with a note. They are not counted. Stablecoins are honoured even after expiry.
+- Transfers in unquoted assets, transfers to a different address, and native coins mined after the quote expired are recorded with a note. They are not counted. Stablecoins are honoured even after expiry.
 - Review these in **Admin > Payments > Details**. There, **Mark as paid** completes an order by hand.
 - Events for other projects or unknown references are acknowledged and ignored.
 
 > [!NOTE]
-> Payments arrive at addresses derived from your own key. Sweep them from your own wallet.
+> Payments arrive at addresses only your wallet controls. Collect them with Payroof Wallet.
 
 ### App Store (StoreKit 2)
 

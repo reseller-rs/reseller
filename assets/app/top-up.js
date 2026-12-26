@@ -1,6 +1,6 @@
 // Standing stablecoin top-up address.
 import { addrLine, contractCell, explorerLink, joinOr, noteLabel } from './crypto.js';
-import { esc, isPositive, plural, usd, when } from './format.js';
+import { date, esc, isPositive, plural, usd, when } from './format.js';
 import { copyable } from './links.js';
 import { pill } from './plans.js';
 import { qrSvg } from './qr.js';
@@ -41,7 +41,7 @@ function netPanel(n, t) {
     <details class="more"><summary>Details</summary>
       ${facts([
         ['Network', `${esc(n.chain_name)}${n.chain_id ? ` <span class="hint">chain ID ${esc(n.chain_id)}</span>` : ''}`],
-        ['Address', `The address is personal to your account and does not change. ${explorerLink(n.explorer, 'address', n.address, 'View on explorer')}`],
+        ['Address', `The address is personal to your account${t.watch_until ? `. Send by ${esc(date(t.watch_until))} or open this page again: an address that was never paid can change. ` : ' and does not change. '}${explorerLink(n.explorer, 'address', n.address, 'View on explorer')}`],
         ['Credit', `Each accepted token is credited 1:1 in USD (1 ${esc(symbols[0] || 'USDC')} = ${esc(usd(1))}), once the network confirms it. Native coins and any other token are recorded but not credited.`],
         timing && ['Credited after', esc(timing)],
         ['Minimum', esc(minimum)],

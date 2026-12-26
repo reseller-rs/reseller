@@ -1,6 +1,6 @@
 [package]
 name = "reseller"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.98"
 description = "Self-hosted OpenAI-compatible API reseller: streaming proxy, images, metering, card and crypto billing, white-label dashboards"
@@ -18,7 +18,7 @@ aws-lc-rs = "1.19.0"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
 bytes = "1.12.2"
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["serde", "clock", "std"] }
 clap = { version = "4.6.9", features = ["derive", "env"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"

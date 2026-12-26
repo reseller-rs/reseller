@@ -305,12 +305,26 @@ struct PayroofMock {
     references: Vec<String>,
     webhooks: Vec<Value>,
     auth: Vec<String>,
+    /// The address index it answers with. Another index means other addresses.
+    index: u32,
+    /// Whether the addresses were paid and are kept for good.
+    paid: bool,
+}
+
+const FIRST_ADDRESS: &str = "0x14da8c659ce2b10cccdaebf990d19838b0d7ec0b";
+
+fn mock_address(index: u32) -> String {
+    if index == 0 {
+        FIRST_ADDRESS.to_owned()
+    } else {
+        format!("0x{index:040x}")
+    }
 }
 
 async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
     let catalog = json!({
         "project": "shop",
-        "watch_roots": [],
+        "mode": "bip32",
         "chains": [
             {"id": "eip155:1", "name": "Ethereum", "confirmations": 12, "assets": [
                 {"id": "eip155:1/slip44:60", "symbol": "ETH", "decimals": 18},
@@ -352,12 +366,17 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
                 let state = s2.clone();
                 async move {
                     assert!(body.is_empty(), "references take an empty body");
-                    state.lock().unwrap().references.push(reference.clone());
+                    let mut state = state.lock().unwrap();
+                    state.references.push(reference.clone());
+                    let address = mock_address(state.index);
+                    let watch_until = (!state.paid).then_some("2100-01-01T00:00:00Z");
                     (
                         axum::http::StatusCode::CREATED,
-                        Json(json!({"project": "shop", "reference": reference, "destinations": [
-                            {"chain": "eip155:1", "address": "0x14da8c659ce2b10cccdaebf990d19838b0d7ec0b"},
-                            {"chain": "eip155:56", "address": "0x14da8c659ce2b10cccdaebf990d19838b0d7ec0b"}
+                        Json(json!({"project": "shop", "reference": reference, "index": state.index,
+                            "watch_until": watch_until, "destinations": [
+                                {"chain": "eip155:1", "address": address},
+                                {"chain": "eip155:56", "address": address},
+                                {"chain": "eip155:137", "address": address}
                         ]})),
                     )
                 }
@@ -416,12 +435,29 @@ fn event(
     asset: &str,
     amount: &str,
 ) -> String {
+    event_at(id, kind, transfer, reference, asset, amount, db::now())
+}
+
+/// An event of a transfer mined at Unix time `mined_at`.
+fn event_at(
+    id: &str,
+    kind: &str,
+    transfer: &str,
+    reference: &str,
+    asset: &str,
+    amount: &str,
+    mined_at: i64,
+) -> String {
+    let time = chrono::DateTime::from_timestamp(mined_at, 0)
+        .unwrap()
+        .to_rfc3339();
     let chain = asset.split('/').next().unwrap();
     json!({
         "id": id, "event": kind, "transfer": transfer, "project": "shop", "reference": reference,
         "chain": chain, "asset": asset, "address": "0x14DA8C659CE2B10CCCDAEBF990D19838B0D7EC0B",
         "transaction": format!("0x{transfer}"), "amount": amount,
-        "block": {"height": "21874302", "hash": "0x58"}
+        "index": 0,
+        "block": {"height": "21874302", "hash": "0x58", "time": time}
     })
     .to_string()
 }
@@ -1536,6 +1572,80 @@ async fn account_top_up_lists_deposit_addresses_without_secrets() {
     for secret in ["prf_test_token", "shop", "acct-", &base] {
         assert!(!text.contains(secret), "{secret} leaked in {text}");
     }
+}
+
+/// Payroof stops watching addresses that were never paid.
+#[tokio::test]
+async fn account_top_up_refreshes_addresses_until_they_are_paid() {
+    let t = Test::new().await;
+    let state = Arc::new(Mutex::new(PayroofMock::default()));
+    let base = mock_payroof(state.clone()).await;
+    configure_payroof(&t, &base).await;
+    let k = t.key().await;
+    let show = || async {
+        let (s, v) = t
+            .call("GET", "/v1/account", k["key"].as_str(), json!({}))
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["top_up"].clone()
+    };
+    let hour_passes = || async {
+        sqlx::query("UPDATE deposit_references SET refreshed_at=refreshed_at-3600")
+            .execute(&t.app.db)
+            .await
+            .unwrap();
+    };
+    let asked = || state.lock().unwrap().references.len();
+    let first = show().await;
+    assert_eq!(first["watch_until"], 4_102_444_800_i64);
+    assert_eq!(show().await, first);
+    assert_eq!(asked(), 1, "a recent answer is reused");
+
+    // Payroof forgot the address: the reference has a new one.
+    hour_passes().await;
+    state.lock().unwrap().index = 7;
+    let second = show().await;
+    assert_eq!(asked(), 2);
+    assert_eq!(second["addresses"][0]["address"], mock_address(7));
+
+    // Once paid, the address is permanent and Payroof is not asked again.
+    hour_passes().await;
+    state.lock().unwrap().paid = true;
+    let paid = show().await;
+    assert_eq!(paid["addresses"], second["addresses"]);
+    assert_eq!(paid["watch_until"], Value::Null);
+    hour_passes().await;
+    assert_eq!(show().await, paid);
+    assert_eq!(asked(), 3);
+}
+
+#[tokio::test]
+async fn an_orphaned_transfer_is_taken_back() {
+    let t = Test::new().await;
+    let base = mock_payroof(Arc::default()).await;
+    configure_payroof(&t, &base).await;
+    let k = t.key().await;
+    let reference = format!("acct-{}", k["account_id"].as_str().unwrap());
+    let usdc = "eip155:1/erc20:0xa0b8";
+    let send = |id: &'static str, kind: &'static str, transfer: &'static str| {
+        let body = event(id, kind, transfer, &reference, usdc, "5000000");
+        let t = &t;
+        async move { assert_eq!(deliver(t, &body).await.0, 200, "{id}") }
+    };
+    let states = || async {
+        sqlx::query_scalar::<_, String>("SELECT id||':'||status FROM deposit_transfers ORDER BY id")
+            .fetch_all(&t.app.db)
+            .await
+            .unwrap()
+    };
+    send("e1", "seen", "tr_1").await;
+    send("e2", "orphaned", "tr_1").await;
+    send("e3", "orphaned", "tr_unknown").await;
+    assert!(states().await.is_empty());
+    send("e4", "seen", "tr_1").await;
+    send("e5", "confirmed", "tr_1").await;
+    send("e6", "orphaned", "tr_1").await;
+    assert_eq!(states().await, ["tr_1:confirmed"], "confirmed is final");
 }
 
 #[tokio::test]

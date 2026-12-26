@@ -34,7 +34,7 @@ pub enum RateSource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Payroof {
-    /// Payroof API origin.
+    /// Origin of the Payroof server. There is no default.
     pub api_url: String,
     /// Payroof project name.
     pub project: String,
@@ -72,7 +72,7 @@ pub struct Payroof {
 impl Default for Payroof {
     fn default() -> Self {
         Self {
-            api_url: "https://api.payroof.top".into(),
+            api_url: String::new(),
             project: String::new(),
             token: String::new(),
             webhook_secret: String::new(),
@@ -105,9 +105,15 @@ impl Default for Payroof {
 }
 
 impl Payroof {
-    /// Whether crypto checkout is offered (project, token, and webhook secret are set).
+    /// Whether crypto checkout is offered (server, project, token, and webhook
+    /// secret are set).
     pub fn enabled(&self) -> bool {
-        !self.project.is_empty() && !self.token.is_empty() && !self.webhook_secret.is_empty()
+        self.connected() && !self.webhook_secret.is_empty()
+    }
+
+    /// Whether the Payroof API can be called (server, project, and token are set).
+    pub fn connected(&self) -> bool {
+        !self.api_url.is_empty() && !self.project.is_empty() && !self.token.is_empty()
     }
 
     /// Whether accounts get standing deposit addresses.
@@ -128,6 +134,9 @@ impl Payroof {
     /// Checks the URLs, project name, key formats, tolerance, and list sizes.
     pub fn validate(&self) -> anyhow::Result<()> {
         for (name, value) in [("api_url", &self.api_url), ("rate_url", &self.rate_url)] {
+            if name == "api_url" && value.is_empty() {
+                continue;
+            }
             let url = url::Url::parse(value).with_context(|| format!("payroof.{name}"))?;
             anyhow::ensure!(
                 matches!(url.scheme(), "http" | "https")

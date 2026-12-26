@@ -2,7 +2,8 @@
 //!
 //! Each account has one Payroof reference, `acct-<account id>`. It is
 //! allocated the first time top-up information is needed and its addresses
-//! are stored per chain. A confirmed transfer of a configured stablecoin to
+//! are stored per chain. Payroof forgets addresses that were never paid, so
+//! they are asked for again while they are shown. A confirmed transfer of a configured stablecoin to
 //! one of them credits the account its face value, once per transfer.
 //! Other assets are recorded with a note and not credited.
 use super::{
@@ -17,6 +18,7 @@ use crate::{
     money,
 };
 use axum::http::Method;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection};
 use std::time::Duration;
@@ -26,6 +28,12 @@ const REFERENCE_PREFIX: &str = "acct-";
 /// Longest wait for Payroof while an error message is being written.
 const QUOTA_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 const MICRO_PER_USD: u128 = 1_000_000;
+/// Seconds an answer of Payroof is used without asking again. An unpaid address
+/// is watched for at least a day after it was last asked for, so customers always
+/// see one with most of that time left.
+const REFRESH_AFTER: i64 = 3600;
+/// The same while an accepted chain has no address yet.
+const PARTIAL_REFRESH_AFTER: i64 = 60;
 
 /// The account id inside a deposit reference.
 pub(super) fn account_of(reference: &str) -> Option<&str> {
@@ -61,6 +69,9 @@ struct Info {
     assets: Vec<Asset>,
     /// `(chain, address)` for every chain that has an asset.
     addresses: Vec<(String, String)>,
+    /// Unix time until which addresses that were never paid are watched. `None`
+    /// once a deposit made them permanent.
+    watch_until: Option<i64>,
     /// The whole project catalog, to name assets of recent transfers.
     catalog: std::sync::Arc<Vec<Chain>>,
 }
@@ -72,22 +83,83 @@ fn is_stablecoin(settings: &Payroof, symbol: &str) -> bool {
         .any(|s| s.eq_ignore_ascii_case(symbol))
 }
 
-/// The account's stored deposit addresses, allocating the reference first
-/// when there are none. Allocation is idempotent at Payroof.
-async fn addresses(app: &App, settings: &Payroof, account: &str) -> Result<Vec<(String, String)>> {
-    let stored = || async {
-        sqlx::query_as::<_, (String, String)>(
-            "SELECT chain,address FROM deposit_addresses WHERE account_id=? ORDER BY chain",
-        )
-        .bind(account)
-        .fetch_all(&app.db)
-        .await
+/// The deposit addresses of an account.
+struct Addresses {
+    /// `(chain, address)`.
+    list: Vec<(String, String)>,
+    watch_until: Option<i64>,
+    refreshed_at: i64,
+}
+
+/// The answer of `PUT .../references/{reference}`.
+#[derive(Deserialize)]
+struct Reference {
+    index: i64,
+    watch_until: Option<chrono::DateTime<chrono::Utc>>,
+    destinations: Vec<Destination>,
+}
+
+#[derive(Deserialize)]
+struct Destination {
+    chain: String,
+    address: String,
+}
+
+async fn stored(app: &App, account: &str) -> Result<Option<Addresses>> {
+    // One read transaction, so the addresses belong to the reference's index.
+    let mut tx = app.db.begin().await?;
+    let Some((watch_until, refreshed_at)) = sqlx::query_as::<_, (Option<i64>, i64)>(
+        "SELECT watch_until,refreshed_at FROM deposit_references WHERE account_id=?",
+    )
+    .bind(account)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(None);
     };
-    let existing = stored().await?;
-    if !existing.is_empty() {
-        return Ok(existing);
+    let list = sqlx::query_as(
+        "SELECT chain,address FROM deposit_addresses WHERE account_id=? ORDER BY chain",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    Ok(Some(Addresses {
+        list,
+        watch_until,
+        refreshed_at,
+    }))
+}
+
+/// Whether stored addresses can be shown at `now` without asking Payroof.
+/// `complete` means that every accepted chain has one.
+fn usable(addresses: &Addresses, complete: bool, now: i64) -> bool {
+    let keep = match (complete, addresses.watch_until) {
+        (true, None) => return true,
+        (true, Some(_)) => REFRESH_AFTER,
+        (false, _) => PARTIAL_REFRESH_AFTER,
+    };
+    now - addresses.refreshed_at < keep
+}
+
+/// The account's deposit addresses. Payroof is asked when there are none or its
+/// last answer is old: that allocates the reference or extends the time its
+/// unpaid addresses are watched.
+async fn addresses(
+    app: &App,
+    settings: &Payroof,
+    chains: &[Chain],
+    account: &str,
+) -> Result<Addresses> {
+    if let Some(known) = stored(app, account).await? {
+        let complete = chains
+            .iter()
+            .filter(|c| settings.allows_chain(&c.id))
+            .all(|c| known.list.iter().any(|(id, _)| *id == c.id));
+        if usable(&known, complete, now()) {
+            return Ok(known);
+        }
     }
-    let reference = call(
+    let answer = call(
         app,
         settings,
         Method::PUT,
@@ -98,38 +170,50 @@ async fn addresses(app: &App, settings: &Payroof, account: &str) -> Result<Vec<(
         None,
     )
     .await?;
+    let reference: Reference = serde_json::from_value(answer).map_err(Error::internal)?;
     let mut tx = db::write(&app.db).await?;
-    for destination in reference["destinations"].as_array().into_iter().flatten() {
-        let (Some(chain), Some(address)) = (
-            destination["chain"].as_str(),
-            destination["address"].as_str(),
-        ) else {
-            continue;
-        };
-        sqlx::query(
-            "INSERT INTO deposit_addresses(account_id,chain,address,created_at) VALUES(?,?,?,?) \
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(account)
-        .bind(chain)
-        .bind(address)
-        .bind(now())
-        .execute(&mut *tx)
-        .await?;
+    // Of concurrent answers, one with an older index is outdated.
+    let saved = sqlx::query(
+        "INSERT INTO deposit_references(account_id,address_index,watch_until,refreshed_at) VALUES(?,?,?,?) \
+         ON CONFLICT(account_id) DO UPDATE SET address_index=excluded.address_index,\
+         watch_until=excluded.watch_until,refreshed_at=excluded.refreshed_at \
+         WHERE excluded.address_index>=address_index",
+    )
+    .bind(account)
+    .bind(reference.index)
+    .bind(reference.watch_until.map(|t| t.timestamp()))
+    .bind(now())
+    .execute(&mut *tx)
+    .await?;
+    if saved.rows_affected() > 0 {
+        sqlx::query("DELETE FROM deposit_addresses WHERE account_id=?")
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        for destination in &reference.destinations {
+            sqlx::query("INSERT INTO deposit_addresses(account_id,chain,address) VALUES(?,?,?)")
+                .bind(account)
+                .bind(&destination.chain)
+                .bind(&destination.address)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     tx.commit().await?;
-    Ok(stored().await?)
+    stored(app, account)
+        .await?
+        .ok_or_else(|| Error::internal("deposit addresses were not stored"))
 }
 
 /// Loads the stablecoins and addresses of `account`. The caller checks that
 /// deposits are enabled.
 async fn info(app: &App, settings: &Payroof, account: &str) -> Result<Info> {
     let chains = catalog(app, settings).await?;
-    let destinations = addresses(app, settings, account).await?;
+    let destinations = addresses(app, settings, &chains, account).await?;
     let mut assets = Vec::new();
     let mut addresses = Vec::new();
     for chain in chains.iter().filter(|c| settings.allows_chain(&c.id)) {
-        let Some((_, address)) = destinations.iter().find(|(id, _)| *id == chain.id) else {
+        let Some((_, address)) = destinations.list.iter().find(|(id, _)| *id == chain.id) else {
             continue;
         };
         let found = chain
@@ -154,6 +238,7 @@ async fn info(app: &App, settings: &Payroof, account: &str) -> Result<Info> {
     Ok(Info {
         assets,
         addresses,
+        watch_until: destinations.watch_until,
         catalog: chains,
     })
 }
@@ -239,7 +324,8 @@ fn network(info: &Info, chain: &str, address: &str, eta_minutes: u32) -> Value {
 ///
 /// `networks` lists, per chain, the account's deposit address and the tokens
 /// that are credited 1:1. Native coins and other tokens are not credited.
-/// `recent` holds the latest transfers. `assets` and `addresses` repeat the
+/// Send before `watch_until` (Unix time), or ask again for the address; it is null
+/// once a deposit made the addresses permanent. `recent` holds the latest transfers. `assets` and `addresses` repeat the
 /// same data flat.
 ///
 /// Without Payroof deposits it only carries the workspace link. When Payroof
@@ -252,6 +338,7 @@ pub async fn top_up(app: &App, config: &Config, account: &str) -> Value {
         "assets": [],
         "addresses": [],
         "networks": [],
+        "watch_until": null,
         "recent": [],
         "min_deposit_usd": null,
         "credited_assets": "stablecoins",
@@ -263,6 +350,7 @@ pub async fn top_up(app: &App, config: &Config, account: &str) -> Value {
     match info(app, settings, account).await {
         Ok(info) => {
             out["automatic"] = (!info.addresses.is_empty()).into();
+            out["watch_until"] = info.watch_until.into();
             out["assets"] = info
                 .assets
                 .iter()
@@ -377,7 +465,7 @@ fn unique(names: impl Iterator<Item = String>) -> Vec<String> {
 fn quota_message(info: &Info, eta_minutes: u32) -> String {
     let symbols = join_or(&unique(info.assets.iter().map(|a| a.symbol.clone())));
     let chains = join_or(&unique(info.assets.iter().map(|a| a.chain_name.clone())));
-    // Payroof uses one EVM root, so the address is usually the same everywhere.
+    // The address is normally the same on every EVM chain.
     let first = &info.addresses[0].1;
     let destination = if info
         .addresses
@@ -516,7 +604,21 @@ fn value(settings: &Payroof, chains: &[Chain], event: &Event) -> (i64, &'static 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::payroof::Block, *};
+
+    #[test]
+    fn addresses_are_refreshed_until_they_are_permanent() {
+        let at = |watch_until| Addresses {
+            list: Vec::new(),
+            watch_until,
+            refreshed_at: 1000,
+        };
+        assert!(usable(&at(Some(9)), true, 1000 + REFRESH_AFTER - 1));
+        assert!(!usable(&at(Some(9)), true, 1000 + REFRESH_AFTER));
+        assert!(usable(&at(None), true, i64::MAX));
+        assert!(usable(&at(None), false, 1000 + PARTIAL_REFRESH_AFTER - 1));
+        assert!(!usable(&at(None), false, 1000 + PARTIAL_REFRESH_AFTER));
+    }
 
     fn asset(chain: &str, name: &str, symbol: &str) -> Asset {
         Asset {
@@ -541,6 +643,7 @@ mod tests {
                 .iter()
                 .map(|(c, a)| ((*c).into(), (*a).into()))
                 .collect(),
+            watch_until: None,
             catalog: Default::default(),
         }
     }
@@ -625,6 +728,9 @@ mod tests {
             address: "0x".into(),
             transaction: "0xtx".into(),
             amount: amount.into(),
+            block: Block {
+                time: Default::default(),
+            },
         };
         let usdc = event("eip155:1", "eip155:1/erc20:0xa", "2500000");
         assert_eq!(value(&settings, &chains, &usdc).0, 2_500_000);

@@ -782,7 +782,7 @@ model = "openai/gpt-6-luna"
 # refund_review = false
 
 # Payroof crypto payments: USDC, USDT, and native coins (ETH, POL, BNB, and so
-# on) on the EVM chains your Payroof project watches. Set project and token,
+# on) on the EVM chains your Payroof project watches. Set api_url, project and token,
 # then use Admin > Payments > "Register webhook". Registration requires an https
 # public_url. You can also paste the whsec_ secret of a webhook that points at
 # {public_url}/webhooks/payroof.
@@ -797,8 +797,8 @@ model = "openai/gpt-6-luna"
 # Must be between 1 and 1440. Default: 5.
 # deposit_eta_minutes = 5
 
-# Payroof API origin. Default: "https://api.payroof.top".
-# api_url = "https://api.payroof.top"
+# Origin of your Payroof server. Required for crypto payments. Default: "".
+# api_url = "https://payroof.example.com"
 
 # Payroof project name: 1 to 63 lowercase letters, digits, or hyphens. Default: "".
 # project = ""

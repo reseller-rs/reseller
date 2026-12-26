@@ -309,10 +309,10 @@ export async function payroofSetup() {
   const s = await api(endpoint('payroof'));
   const yes = v => v ? pill('configured', 'ok') : pill('missing', 'warn');
   modal('Crypto payments (Payroof)', `
-    <p class="muted">Configure <code>payroof.project</code> and <code>payroof.token</code> in Settings, then register the webhook so confirmed transfers complete orders automatically.</p>
+    <p class="muted">Configure <code>payroof.api_url</code>, <code>payroof.project</code> and <code>payroof.token</code> in Settings, then register the webhook so confirmed transfers complete orders automatically.</p>
     ${facts([
       ['Status', s.enabled ? pill('enabled', 'ok') : pill('disabled', 'warn')],
-      ['API', `<code>${esc(s.api_url)}</code>`],
+      ['Server', s.api_url ? `<code>${esc(s.api_url)}</code>` : pill('missing', 'warn')],
       ['Project', s.project ? `<code>${esc(s.project)}</code>` : pill('missing', 'warn')],
       ['Project token', yes(s.token_configured)],
       ['Webhook secret', yes(s.webhook_secret_configured)],
