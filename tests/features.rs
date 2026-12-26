@@ -401,10 +401,19 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
         )
         .route(
             "/simple/price",
-            get(|q: axum::extract::Query<std::collections::HashMap<String, String>>| async move {
-                assert_eq!(q.0.get("vs_currencies").map(String::as_str), Some("usd"));
-                Json(json!({"ethereum": {"usd": 2500.5}, "binancecoin": {"usd": 600}}))
-            }),
+            get(
+                |headers: HeaderMap,
+                 q: axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                    assert_eq!(q.0.get("vs_currencies").map(String::as_str), Some("usd"));
+                    // The public feed refuses clients that do not name themselves.
+                    if !headers.contains_key("user-agent") {
+                        return Err(axum::http::StatusCode::FORBIDDEN);
+                    }
+                    Ok(Json(
+                        json!({"ethereum": {"usd": 2500.5}, "binancecoin": {"usd": 600}}),
+                    ))
+                },
+            ),
         );
     serve(router).await
 }

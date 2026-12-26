@@ -286,6 +286,11 @@ async fn rates(app: &App, config: &Payroof, symbols: &[String]) -> HashMap<Strin
         .client
         .get(url)
         .header("accept", "application/json")
+        // CoinGecko answers 403 to a request without one.
+        .header(
+            "user-agent",
+            concat!("reseller/", env!("CARGO_PKG_VERSION")),
+        )
         .timeout(Duration::from_secs(10))
         .send()
         .await;
