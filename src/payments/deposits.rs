@@ -8,7 +8,7 @@
 //! Other assets are recorded with a note and not credited.
 use super::{
     chains,
-    payroof::{Chain, Event, call, catalog, display_units, project_path},
+    payroof::{Chain, Event, allocate, catalog, display_units},
 };
 use crate::{
     App, billing,
@@ -17,7 +17,6 @@ use crate::{
     error::{Error, Result},
     money,
 };
-use axum::http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection};
@@ -159,17 +158,7 @@ async fn addresses(
             return Ok(known);
         }
     }
-    let answer = call(
-        app,
-        settings,
-        Method::PUT,
-        &format!(
-            "{}/references/{REFERENCE_PREFIX}{account}",
-            project_path(settings)
-        ),
-        None,
-    )
-    .await?;
+    let answer = allocate(app, settings, &format!("{REFERENCE_PREFIX}{account}")).await?;
     let reference: Reference = serde_json::from_value(answer).map_err(Error::internal)?;
     let mut tx = db::write(&app.db).await?;
     // Of concurrent answers, one with an older index is outdated.
@@ -721,7 +710,6 @@ mod tests {
             id: "e".into(),
             event: "confirmed".into(),
             transfer: "t".into(),
-            project: "p".into(),
             reference: "acct-a".into(),
             chain: chain.into(),
             asset: asset.into(),

@@ -353,9 +353,9 @@ fn doctor(cli: &Cli, config: &Config) {
     println!(
         "Payroof crypto payments: {}",
         if config.payroof.enabled() {
-            format!("configured (project {})", config.payroof.project)
+            format!("configured ({})", config.payroof.api_base())
         } else {
-            "disabled (set payroof.project, token and webhook_secret)".into()
+            "disabled (set payroof.api_url, token and webhook_secret)".into()
         }
     );
     println!("Branding: {}", config.branding.name);

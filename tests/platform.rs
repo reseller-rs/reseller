@@ -1284,7 +1284,6 @@ fn starter_config_documents_every_option_and_validates() {
         "secret_key",
         "webhook_secret",
         "api_url",
-        "project",
         "token",
         "stablecoins",
         "native_coins",

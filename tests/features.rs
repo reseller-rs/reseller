@@ -323,8 +323,9 @@ fn mock_address(index: u32) -> String {
 
 async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
     let catalog = json!({
-        "project": "shop",
-        "mode": "bip32",
+        "id": "prj_1",
+        "name": "Shop",
+        "address_source": {"type": "bip32", "fingerprint": "sha256:00"},
         "chains": [
             {"id": "eip155:1", "name": "Ethereum", "confirmations": 12, "assets": [
                 {"id": "eip155:1/slip44:60", "symbol": "ETH", "decimals": 18},
@@ -348,7 +349,7 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
     let s4 = state.clone();
     let router = Router::new()
         .route(
-            "/v1/projects/shop",
+            "/v1/project",
             get(move |h: HeaderMap| {
                 let catalog = catalog.clone();
                 let state = s1.clone();
@@ -361,7 +362,7 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
             }),
         )
         .route(
-            "/v1/projects/shop/references/{reference}",
+            "/v1/references/{reference}",
             put(move |Path(reference): Path<String>, body: String| {
                 let state = s2.clone();
                 async move {
@@ -372,7 +373,7 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
                     let watch_until = (!state.paid).then_some("2100-01-01T00:00:00Z");
                     (
                         axum::http::StatusCode::CREATED,
-                        Json(json!({"project": "shop", "reference": reference, "index": state.index,
+                        Json(json!({"reference": reference, "index": state.index,
                             "watch_until": watch_until, "destinations": [
                                 {"chain": "eip155:1", "address": address},
                                 {"chain": "eip155:56", "address": address},
@@ -383,10 +384,10 @@ async fn mock_payroof(state: Arc<Mutex<PayroofMock>>) -> String {
             }),
         )
         .route(
-            "/v1/projects/shop/webhooks",
+            "/v1/webhooks",
             get(move || {
                 let state = s3.clone();
-                async move { Json(json!({"webhooks": state.lock().unwrap().webhooks.clone()})) }
+                async move { Json(json!({"items": state.lock().unwrap().webhooks.clone()})) }
             })
             .post(move |Json(body): Json<Value>| {
                 let state = s4.clone();
@@ -462,11 +463,11 @@ fn event_at(
         .to_rfc3339();
     let chain = asset.split('/').next().unwrap();
     json!({
-        "id": id, "event": kind, "transfer": transfer, "project": "shop", "reference": reference,
+        "id": id, "event": kind, "transfer": transfer, "project_id": "prj_1", "reference": reference,
         "chain": chain, "asset": asset, "address": "0x14DA8C659CE2B10CCCDAEBF990D19838B0D7EC0B",
         "transaction": format!("0x{transfer}"), "amount": amount,
         "index": 0,
-        "block": {"height": "21874302", "hash": "0x58", "time": time}
+        "block": {"height": 21874302, "hash": "0x58", "time": time}
     })
     .to_string()
 }
@@ -487,7 +488,7 @@ async fn configure_payroof(t: &Test, base: &str) {
             "PATCH",
             "settings",
             json!({"payroof": {
-                "api_url": base, "project": "shop", "token": "prf_test_token",
+                "api_url": base, "token": "prf_test_token",
                 "webhook_secret": WHSEC, "rate_url": format!("{base}/simple/price"),
                 "chains": ["eip155:1", "eip155:56"],
                 // Standing deposit addresses are off by default.
@@ -700,13 +701,6 @@ async fn payroof_webhook_rejects_forgeries_and_ignores_foreign_references() {
             .await
             .is_err()
     );
-
-    // Events for another project are ignored.
-    let other = body
-        .replace("\"shop\"", "\"other\"")
-        .replace("evt_x", "evt_y");
-    let (s, v) = deliver(&t, &other).await;
-    assert_eq!((s, v["ignored"].clone()), (200, json!(true)));
 }
 
 #[tokio::test]
@@ -824,7 +818,7 @@ async fn console_registers_the_payroof_webhook_and_stores_its_secret() {
         .admin(
             "PATCH",
             "settings",
-            json!({"payroof": {"api_url": base, "project": "shop", "token": "prf_test_token"}}),
+            json!({"payroof": {"api_url": base, "token": "prf_test_token"}}),
         )
         .await;
     assert_eq!(s, 200);
@@ -848,6 +842,7 @@ async fn console_registers_the_payroof_webhook_and_stores_its_secret() {
     assert_eq!(s, 200);
     assert_eq!(status["enabled"], true);
     assert_eq!(status["webhook_registered"], true);
+    assert_eq!(status["project"], "Shop");
     assert_eq!(status["chains"].as_array().unwrap().len(), 3);
 }
 

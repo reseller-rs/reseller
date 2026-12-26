@@ -36,10 +36,9 @@ pub enum RateSource {
 pub struct Payroof {
     /// Origin of the Payroof server. There is no default.
     pub api_url: String,
-    /// Payroof project name.
-    pub project: String,
-    /// Project bearer token (`prf_...`). It needs the `references` permission,
-    /// and the `webhooks` permission to register the webhook from the console.
+    /// Project bearer token (`prf_...`). It selects the project. It needs the
+    /// `references` permission, and the `webhooks` permission to register the
+    /// webhook from the console.
     pub token: String,
     /// Webhook signing secret (`whsec_...`).
     pub webhook_secret: String,
@@ -73,7 +72,6 @@ impl Default for Payroof {
     fn default() -> Self {
         Self {
             api_url: String::new(),
-            project: String::new(),
             token: String::new(),
             webhook_secret: String::new(),
             stablecoins: vec!["USDC".into(), "USDT".into()],
@@ -105,15 +103,15 @@ impl Default for Payroof {
 }
 
 impl Payroof {
-    /// Whether crypto checkout is offered (server, project, token, and webhook
-    /// secret are set).
+    /// Whether crypto checkout is offered (server, token, and webhook secret are
+    /// set).
     pub fn enabled(&self) -> bool {
         self.connected() && !self.webhook_secret.is_empty()
     }
 
-    /// Whether the Payroof API can be called (server, project, and token are set).
+    /// Whether the Payroof API can be called (server and token are set).
     pub fn connected(&self) -> bool {
-        !self.api_url.is_empty() && !self.project.is_empty() && !self.token.is_empty()
+        !self.api_url.is_empty() && !self.token.is_empty()
     }
 
     /// Whether accounts get standing deposit addresses.
@@ -131,7 +129,7 @@ impl Payroof {
         self.api_url.trim_end_matches('/')
     }
 
-    /// Checks the URLs, project name, key formats, tolerance, and list sizes.
+    /// Checks the URLs, key formats, tolerance, and list sizes.
     pub fn validate(&self) -> anyhow::Result<()> {
         for (name, value) in [("api_url", &self.api_url), ("rate_url", &self.rate_url)] {
             if name == "api_url" && value.is_empty() {
@@ -147,14 +145,6 @@ impl Payroof {
                 "payroof.{name} must be an http(s) URL without credentials, query or fragment"
             );
         }
-        anyhow::ensure!(
-            self.project.len() <= 63
-                && self
-                    .project
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-            "payroof.project must be 1-63 lowercase letters, digits or hyphens"
-        );
         anyhow::ensure!(
             self.token.is_empty() || self.token.starts_with("prf_"),
             "payroof.token must be a project token (prf_...)"

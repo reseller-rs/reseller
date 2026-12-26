@@ -309,11 +309,11 @@ export async function payroofSetup() {
   const s = await api(endpoint('payroof'));
   const yes = v => v ? pill('configured', 'ok') : pill('missing', 'warn');
   modal('Crypto payments (Payroof)', `
-    <p class="muted">Configure <code>payroof.api_url</code>, <code>payroof.project</code> and <code>payroof.token</code> in Settings, then register the webhook so confirmed transfers complete orders automatically.</p>
+    <p class="muted">Configure <code>payroof.api_url</code> and <code>payroof.token</code> in Settings, then register the webhook so confirmed transfers complete orders automatically.</p>
     ${facts([
       ['Status', s.enabled ? pill('enabled', 'ok') : pill('disabled', 'warn')],
       ['Server', s.api_url ? `<code>${esc(s.api_url)}</code>` : pill('missing', 'warn')],
-      ['Project', s.project ? `<code>${esc(s.project)}</code>` : pill('missing', 'warn')],
+      ['Project', s.project ? `<strong>${esc(s.project)}</strong>` : pill('not connected', 'warn')],
       ['Project token', yes(s.token_configured)],
       ['Webhook secret', yes(s.webhook_secret_configured)],
       ['Webhook URL', `${copyable(s.webhook_url, 'Webhook URL')} ${s.webhook_registered ? pill('registered', 'ok') : pill('not registered', 'warn')}`],
@@ -325,7 +325,7 @@ export async function payroofSetup() {
       ['Assets', c => esc((c.assets || []).map(x => x.symbol).join(', ')), 'wrap'],
       ['Confirmations', c => `<span class="num">${count(c.confirmations)}</span>`, 'end'],
     ], s.chains)}</section>` : ''}
-    <div class="actions section"><button type="button" class="primary" data-register${s.project && s.token_configured ? '' : ' disabled'}>Register webhook</button></div>
+    <div class="actions section"><button type="button" class="primary" data-register${s.api_url && s.token_configured ? '' : ' disabled'}>Register webhook</button></div>
     <p class="field-help">Registering subscribes the webhook URL to seen and confirmed events and stores the returned signing secret. Payroof only delivers to public HTTPS URLs.</p>`, d => {
     wireCopies(d);
     d.querySelector('[data-register]').onclick = async e => {

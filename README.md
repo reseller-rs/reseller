@@ -267,7 +267,7 @@ Defaults appear in parentheses.
 | `[stripe]` | `secret_key`, `webhook_secret` |
 | `[apple]` | App Store purchases: `bundle_id`, `app_apple_id`, `environment` (`production` or `sandbox`), `issuer_id`, `key_id`, `private_key` (the `.p8` PEM), `api_url` (empty uses Apple's host for the environment), `consumption_reporting` (`false`) |
 | `[google]` | Google Play purchases: `package_name`, `service_account_json`, `pubsub_audience` (empty uses `<public_url>/webhooks/google`), `pubsub_service_account`, `refund_review` (`false`), `api_url`, `certs_url` |
-| `[payroof]` | Crypto payments: `api_url` (your Payroof server), `deposits` (`false`), `deposit_eta_minutes` (`5`), `project`, `token`, `webhook_secret`, `stablecoins`, `native_coins`, `chains`, rate source, `quote_ttl_minutes`, and `underpayment_tolerance_pct` (`0.5`) |
+| `[payroof]` | Crypto payments: `api_url` (your Payroof server), `deposits` (`false`), `deposit_eta_minutes` (`5`), `token`, `webhook_secret`, `stablecoins`, `native_coins`, `chains`, rate source, `quote_ttl_minutes`, and `underpayment_tolerance_pct` (`0.5`) |
 
 ### Value formats
 
@@ -385,7 +385,7 @@ These variables seed the settings on **first start only**. They override the TOM
 | Core | `ADMIN_TOKEN`, `KEY_PEPPER`, `MARKUP_PCT` |
 | Public site | `PUBLIC_URL`, `BRAND_NAME` |
 | Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
-| Payroof | `PAYROOF_API_URL`, `PAYROOF_PROJECT`, `PAYROOF_TOKEN`, `PAYROOF_WEBHOOK_SECRET` |
+| Payroof | `PAYROOF_API_URL`, `PAYROOF_TOKEN`, `PAYROOF_WEBHOOK_SECRET` |
 | App Store | `APPLE_BUNDLE_ID`, `APPLE_ISSUER_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` |
 | Google Play | `GOOGLE_PACKAGE_NAME`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_PUBSUB_SERVICE_ACCOUNT` |
 
@@ -1283,9 +1283,9 @@ Reseller accepts:
 
 Both are accepted on every chain that your Payroof project watches, or on the `chains` allowlist.
 
-1. Create a project on your Payroof server, with regular addresses (`bip32`) or deposit contracts (`create2`). Then set `payroof.api_url`, `payroof.project` and `payroof.token` in Settings. The token must be a `prf_...` token with the `references` and `webhooks` permissions.
+1. Create a project on your Payroof server, with regular addresses (`bip32`) or deposit contracts (`create2`). Then set `payroof.api_url` and `payroof.token` in Settings. The token selects the project. It must be a `prf_...` token with the `references` and `webhooks` permissions.
 2. Set `public_url` to your public **https** origin. Open **Admin > Payments > Crypto payments setup** and click **Register webhook**. This subscribes `{public_url}/webhooks/payroof` to `seen` and `confirmed` events, and stores the signing secret. Payroof also sends `orphaned` when a chain reorganization removes a seen transfer, which is then forgotten. You can also paste the `whsec_...` secret of an existing webhook into `payroof.webhook_secret`.
-3. Crypto checkout is offered once the server, project, token, and webhook secret are set.
+3. Crypto checkout is offered once the server, token, and webhook secret are set.
 
 At checkout, Reseller allocates the order's Payroof reference. It stores a quote for each accepted asset.
 

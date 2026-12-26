@@ -374,7 +374,6 @@ impl Config {
             ("STRIPE_SECRET_KEY", &mut self.stripe.secret_key),
             ("STRIPE_WEBHOOK_SECRET", &mut self.stripe.webhook_secret),
             ("PAYROOF_API_URL", &mut self.payroof.api_url),
-            ("PAYROOF_PROJECT", &mut self.payroof.project),
             ("PAYROOF_TOKEN", &mut self.payroof.token),
             ("PAYROOF_WEBHOOK_SECRET", &mut self.payroof.webhook_secret),
             ("APPLE_BUNDLE_ID", &mut self.apple.bundle_id),
@@ -577,7 +576,7 @@ mod tests {
             "STT_MODEL" => Some("whisper-1".into()),
             "IMG_BASE_URL" => Some("https://img.example/v1".into()),
             "IMG_MODEL" => Some("meta/muse-image".into()),
-            "PAYROOF_PROJECT" => Some("my-store".into()),
+            "PAYROOF_API_URL" => Some("https://pay.example".into()),
             "STRIPE_SECRET_KEY" => Some("sk_test".into()),
             _ => None,
         });
@@ -598,7 +597,7 @@ mod tests {
             config.find_model("whisper-1").unwrap().capability(),
             Capability::Transcription
         );
-        assert_eq!(config.payroof.project, "my-store");
+        assert_eq!(config.payroof.api_url, "https://pay.example");
         assert_eq!(config.stripe.secret_key, "sk_test");
         let mut empty = Config::default();
         empty.apply_env(|_| None);

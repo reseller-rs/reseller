@@ -39,6 +39,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The project the token belongs to.
+const PROJECT_PATH: &str = "/v1/project";
+/// Webhooks of the project.
+const WEBHOOKS_PATH: &str = "/v1/webhooks";
 /// Accepted clock skew for webhook timestamps, in seconds.
 const SIGNATURE_TOLERANCE: u64 = 300;
 /// Timeout for each Payroof API call.
@@ -86,7 +90,8 @@ impl Asset {
     }
 }
 
-/// A project catalog fetched at `at` for the API/project pair `key`.
+/// A project catalog fetched at `at` with the server and token in `key`.
+/// The token selects the project.
 struct CachedCatalog {
     at: Instant,
     key: String,
@@ -211,21 +216,23 @@ pub(super) async fn call(
     })
 }
 
-/// Path of the project resource, such as `/v1/projects/<name>`.
-pub(super) fn project_path(config: &Payroof) -> String {
-    format!("/v1/projects/{}", config.project)
+/// The addresses of `reference`: allocates them, or fetches the ones it has and
+/// extends the time they are watched.
+pub(super) async fn allocate(app: &App, config: &Payroof, reference: &str) -> Result<Value> {
+    let path = format!("/v1/references/{reference}");
+    call(app, config, Method::PUT, &path, None).await
 }
 
 /// The project's chain/asset catalog (cached for ten minutes).
 pub async fn catalog(app: &App, config: &Payroof) -> Result<Arc<Vec<Chain>>> {
-    let key = format!("{}|{}", config.api_base(), config.project);
+    let key = format!("{}|{}", config.api_base(), config.token);
     if let Some(cached) = app.payroof.catalog.lock().expect("cache lock").as_ref()
         && cached.key == key
         && cached.at.elapsed() < CATALOG_TTL
     {
         return Ok(cached.chains.clone());
     }
-    let view = call(app, config, Method::GET, &project_path(config), None).await?;
+    let view = call(app, config, Method::GET, PROJECT_PATH, None).await?;
     let chains: Vec<Chain> =
         serde_json::from_value(view["chains"].clone()).map_err(Error::internal)?;
     let chains = Arc::new(chains);
@@ -395,14 +402,7 @@ pub(super) async fn checkout(
     let price: i64 = plan.get("price_micro");
     let chains = catalog(app, settings).await?;
     let order = id();
-    let reference = call(
-        app,
-        settings,
-        Method::PUT,
-        &format!("{}/references/{order}", project_path(settings)),
-        None,
-    )
-    .await?;
+    let reference = allocate(app, settings, &order).await?;
     let destinations: HashMap<String, String> = reference["destinations"]
         .as_array()
         .into_iter()
@@ -549,7 +549,6 @@ pub(super) struct Event {
     pub(super) id: String,
     pub(super) event: String,
     pub(super) transfer: String,
-    pub(super) project: String,
     pub(super) reference: String,
     pub(super) chain: String,
     pub(super) asset: String,
@@ -593,9 +592,7 @@ pub async fn webhook(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<Valu
     if !delivery.is_empty() && delivery != event.id {
         return Err(Error::bad("Payroof-Id does not match the event"));
     }
-    if event.project != settings.project
-        || !matches!(event.event.as_str(), "seen" | "confirmed" | "orphaned")
-    {
+    if !matches!(event.event.as_str(), "seen" | "confirmed" | "orphaned") {
         return Ok(json!({"received": true, "ignored": true}));
     }
     // The catalog is fetched before the write lock is taken. When it is
@@ -773,7 +770,6 @@ pub async fn status(app: &App) -> Result<Value> {
     let webhook_url = format!("{}{WEBHOOK_PATH}", config.public_base());
     let mut out = json!({
         "enabled": settings.enabled(),
-        "project": settings.project,
         "api_url": settings.api_base(),
         "token_configured": !settings.token.is_empty(),
         "webhook_secret_configured": !settings.webhook_secret.is_empty(),
@@ -782,22 +778,17 @@ pub async fn status(app: &App) -> Result<Value> {
     if !settings.connected() {
         return Ok(out);
     }
-    match call(app, settings, Method::GET, &project_path(settings), None).await {
-        Ok(view) => out["chains"] = view["chains"].clone(),
+    match call(app, settings, Method::GET, PROJECT_PATH, None).await {
+        Ok(view) => {
+            out["project"] = view["name"].clone();
+            out["chains"] = view["chains"].clone();
+        }
         Err(e) => out["project_error"] = e.message.into(),
     }
-    match call(
-        app,
-        settings,
-        Method::GET,
-        &format!("{}/webhooks", project_path(settings)),
-        None,
-    )
-    .await
-    {
+    match call(app, settings, Method::GET, WEBHOOKS_PATH, None).await {
         Ok(list) => {
-            out["webhooks"] = list["webhooks"].clone();
-            out["webhook_registered"] = list["webhooks"]
+            out["webhooks"] = list["items"].clone();
+            out["webhook_registered"] = list["items"]
                 .as_array()
                 .is_some_and(|w| w.iter().any(|h| h["url"] == webhook_url))
                 .into();
@@ -815,9 +806,7 @@ pub async fn register_webhook(app: &App) -> Result<Value> {
     let config = app.config().await;
     let settings = &config.payroof;
     if !settings.connected() {
-        return Err(Error::bad(
-            "Set payroof.api_url, payroof.project and payroof.token first",
-        ));
+        return Err(Error::bad("Set payroof.api_url and payroof.token first"));
     }
     let webhook_url = format!("{}{WEBHOOK_PATH}", config.public_base());
     if !webhook_url.starts_with("https://") {
@@ -829,7 +818,7 @@ pub async fn register_webhook(app: &App) -> Result<Value> {
         app,
         settings,
         Method::POST,
-        &format!("{}/webhooks", project_path(settings)),
+        WEBHOOKS_PATH,
         Some(&json!({"url": webhook_url, "events": ["seen", "confirmed"]})),
     )
     .await?;
