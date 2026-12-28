@@ -171,7 +171,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            public_url: "http://localhost:56787".into(),
+            public_url: "http://localhost:8080".into(),
             branding: Branding::default(),
             admin_token: String::new(),
             key_pepper: String::new(),

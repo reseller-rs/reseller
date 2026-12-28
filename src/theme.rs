@@ -16,7 +16,7 @@ use axum::{
 use serde_json::json;
 use std::path::{Component, Path};
 
-const BUILTIN_TEMPLATE: &str = include_str!("../assets/index.html");
+const BUILTIN_TEMPLATE: &str = include_str!("../web/index.html");
 const BUILTIN_LOGO: &str = "/assets/favicon.svg";
 /// Largest theme file served, in bytes.
 const MAX_THEME_FILE_BYTES: u64 = 5 * 1024 * 1024;

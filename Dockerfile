@@ -8,7 +8,7 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 # Sources, embedded assets, and migrations are needed at build time.
 COPY src ./src
-COPY assets ./assets
+COPY web ./web
 COPY migrations ./migrations
 COPY README.md LICENSE reseller.example.toml ./
 # Cache the cargo registry and target directory between builds, one cache per
@@ -35,9 +35,9 @@ COPY --from=build /reseller /usr/local/bin/reseller
 USER 10001:10001
 WORKDIR /data
 # Runtime defaults. Override them with docker run -e or in compose.yaml.
-ENV PATH=/usr/local/bin HOST=0.0.0.0 PORT=56787 DB_FILE=/data/reseller.db
+ENV PATH=/usr/local/bin HOST=0.0.0.0 PORT=8080 DB_FILE=/data/reseller.db
 # Documents the HTTP port. Publish it with -p or the ports key.
-EXPOSE 56787
+EXPOSE 8080
 VOLUME ["/data"]
 # Probe the server with the built-in healthcheck subcommand, because scratch has no curl.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

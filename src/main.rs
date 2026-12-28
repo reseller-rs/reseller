@@ -42,7 +42,7 @@ struct Cli {
     #[arg(long, env = "HOST", default_value = "0.0.0.0", global = true)]
     host: IpAddr,
     /// Port to listen on
-    #[arg(long, env = "PORT", default_value_t = 56787, global = true)]
+    #[arg(long, env = "PORT", default_value_t = 8080, global = true)]
     port: u16,
     /// Directory with white-label files (index.html, theme.css, logos,
     /// fonts) served under /theme/

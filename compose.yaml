@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     # Publish the HTTP port on every host interface.
     ports:
-      - "56787:56787"
+      - "8080:8080"
     # Bootstrap values. They seed the settings only on the first start, and
     # later changes to them have no effect (edit Admin > Settings instead).
     #
@@ -45,7 +45,7 @@ services:
       IMG_API_KEY: ${IMG_API_KEY:-}
       IMG_MODEL: ${IMG_MODEL:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:56787}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       BRAND_NAME: ${BRAND_NAME:-Reseller}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

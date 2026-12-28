@@ -56,7 +56,7 @@
 # Externally reachable origin for dashboard links, API hints, payment
 # redirects, and webhook URLs. Must be an absolute http(s) URL without a query
 # or fragment.
-public_url = "http://localhost:56787"
+public_url = "http://localhost:8080"
 
 # --- credentials -------------------------------------------------------------
 

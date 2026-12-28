@@ -46,10 +46,10 @@ jobs:
       # Start the container, then check readiness, version, healthcheck, and user.
       - name: Container smoke test
         run: |
-          docker run -d --name reseller-test -p 56787:56787 reseller:test
+          docker run -d --name reseller-test -p 8080:8080 reseller:test
           # Until the server binds, Docker's port proxy accepts and then resets
           # connections (curl exit 56), so retry every error, not only refusals.
-          if ! curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent --show-error http://localhost:56787/readyz; then
+          if ! curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent --show-error http://localhost:8080/readyz; then
             docker logs reseller-test
             exit 1
           fi

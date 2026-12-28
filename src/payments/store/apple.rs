@@ -24,7 +24,7 @@ use std::time::Duration;
 
 /// Apple Root CA - G3 (DER), pinned as the only production trust anchor.
 /// SHA-256 fingerprint 63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79.
-pub const ROOT_CA_G3: &[u8] = include_bytes!("../../../assets/apple-root-ca-g3.cer");
+pub const ROOT_CA_G3: &[u8] = include_bytes!("../../../web/apple-root-ca-g3.cer");
 
 /// Lifetime of the App Store Server API token, in seconds (Apple allows an hour).
 const API_TOKEN_SECONDS: i64 = 20 * 60;

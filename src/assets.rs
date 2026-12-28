@@ -23,13 +23,13 @@ impl Asset {
     }
 }
 
-/// Embeds `assets/<file>` and serves it as `/assets/<file>`.
+/// Embeds `web/<file>` and serves it as `/assets/<file>`.
 macro_rules! asset {
     ($content_type:expr, $file:literal) => {
         Asset {
             path: concat!("/assets/", $file),
             content_type: $content_type,
-            bytes: include_bytes!(concat!("../assets/", $file)),
+            bytes: include_bytes!(concat!("../web/", $file)),
         }
     };
 }
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn every_ui_module_is_embedded() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/app");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/web/app");
         let on_disk: BTreeSet<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())

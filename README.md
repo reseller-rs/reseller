@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" width="96" height="96" alt="reseller logo">
+  <img src="web/logo.png" width="96" height="96" alt="reseller logo">
 </p>
 
 <h1 align="center">reseller</h1>
@@ -58,7 +58,7 @@ reseller is a self-hosted, OpenAI-compatible API reseller written in Rust. Point
 
 Landing page with the quick-start snippet, self-service API key with proof-of-work signup, and the plan catalogue:
 
-![Landing page with a curl quick-start snippet, Get an API key and Open workspace buttons, and the subscription plan cards](assets/scr.png)
+![Landing page with a curl quick-start snippet, Get an API key and Open workspace buttons, and the subscription plan cards](web/scr.png)
 
 ## Quick start
 
@@ -108,7 +108,7 @@ reseller
 
    ```sh
    docker run -d --name reseller --restart unless-stopped \
-     -p 56787:56787 \
+     -p 8080:8080 \
      -e OPENAI_BASE_URL=https://openrouter.ai/api/v1 \
      -e OPENAI_API_KEY=sk-or-v1-... \
      -e OPENAI_MODEL=your-model \
@@ -144,7 +144,7 @@ Compose passes only the bootstrap variables. For several providers, free models,
 Free models need no account. Add a provider and a free model (see [Free tier](#free-tier) for the settings), then call it with no credential:
 
 ```sh
-curl http://localhost:56787/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"free","messages":[{"role":"user","content":"Hello"}]}'
 ```
@@ -194,16 +194,16 @@ Bind-mounted directories must be writable by UID `10001`.
 
 ### Local URLs
 
-The defaults assume `localhost` and port `56787`.
+The defaults assume `localhost` and port `8080`.
 
 | Page or endpoint | URL |
 |---|---|
-| Landing and create account | `http://localhost:56787/` |
-| Developer docs | `http://localhost:56787/docs/` |
-| Customer workspace | `http://localhost:56787/workspace/` |
-| Administrator console | `http://localhost:56787/admin/` |
-| OpenAI-compatible base URL | `http://localhost:56787/v1` |
-| MCP endpoint | `http://localhost:56787/mcp` |
+| Landing and create account | `http://localhost:8080/` |
+| Developer docs | `http://localhost:8080/docs/` |
+| Customer workspace | `http://localhost:8080/workspace/` |
+| Administrator console | `http://localhost:8080/admin/` |
+| OpenAI-compatible base URL | `http://localhost:8080/v1` |
+| MCP endpoint | `http://localhost:8080/mcp` |
 | Liveness and readiness | `/healthz` and `/readyz` |
 
 ### Admin token
@@ -251,7 +251,7 @@ Defaults appear in parentheses.
 
 | Section | Purpose |
 |---|---|
-| Top level | `public_url` (`http://localhost:56787`), `admin_token`, `key_pepper` (both at least 24 characters, generated if unset), `markup_pct` (`30`), `client_ip` (`"peer"`), `cors_origin` (empty), `max_json_body_bytes` (50 MiB), `max_stream_body_bytes` (512 MiB), `upstream_timeout_seconds` (300), `log_retention_days` (30), `max_log_entries` (5000) |
+| Top level | `public_url` (`http://localhost:8080`), `admin_token`, `key_pepper` (both at least 24 characters, generated if unset), `markup_pct` (`30`), `client_ip` (`"peer"`), `cors_origin` (empty), `max_json_body_bytes` (50 MiB), `max_stream_body_bytes` (512 MiB), `upstream_timeout_seconds` (300), `log_retention_days` (30), `max_log_entries` (5000) |
 | `[branding]` | White-label name, copy, logos, colours, and CSS (see [Branding and themes](#branding-and-themes)) |
 | `[[providers]]` | Upstream connections, one per API key: `id`, `base_url`, `api_key`, `enabled` (`true`), `timeout_seconds` (0 uses `upstream_timeout_seconds`, max 3600), `headers` (max 20, credential and framing headers are refused), and `limits` (see [Providers, models, and routing](#providers-models-and-routing)) |
 | `[[models]]` | Public model catalog and the routes that serve each model (see [Providers, models, and routing](#providers-models-and-routing)) |
@@ -398,7 +398,7 @@ These variables apply on every start.
 | Variable | Default | Purpose |
 |---|---|---|
 | `HOST` | `0.0.0.0` | Listen address |
-| `PORT` | `56787` | Listen port |
+| `PORT` | `8080` | Listen port |
 | `DB_FILE` | `.reseller/reseller.db` | SQLite database path |
 | `RESELLER_CONFIG` | `reseller.toml` | Seed file (read on first start only) |
 | `RESELLER_THEME_DIR` | none | White-label theme directory |
@@ -617,8 +617,8 @@ To solve it, the client finds the integer `number` in `0..=maxnumber`, where `he
 
 ```sh
 # Solve with any ALTCHA v1 client. The commands show the HTTP shape only.
-curl http://localhost:56787/v1/signup/challenge
-curl http://localhost:56787/v1/signup \
+curl http://localhost:8080/v1/signup/challenge
+curl http://localhost:8080/v1/signup \
   -H 'Content-Type: application/json' \
   -d '{"name":"my-app","contact":"me@example.com","altcha":"<base64 solution>"}'
 ```
@@ -749,20 +749,20 @@ Customer routes use `Authorization: Bearer <api key or dashboard token>` unless 
 ```sh
 # Sign up after solving the challenge. The response holds key, dashboard_token,
 # dashboard_url, api_base, and limits.
-curl -X POST http://localhost:56787/v1/signup -H 'Content-Type: application/json' \
+curl -X POST http://localhost:8080/v1/signup -H 'Content-Type: application/json' \
   -d '{"name":"my-app","altcha":"<base64 solution>","accept_terms":true}'
 
 export RESELLER_KEY=sk-res-...
 
 # Create another key on the same account
-curl -X POST http://localhost:56787/v1/keys \
+curl -X POST http://localhost:8080/v1/keys \
   -H "Authorization: Bearer $RESELLER_KEY" -H 'Content-Type: application/json' \
   -d '{"name":"ci"}'
 
-curl http://localhost:56787/v1/keys -H "Authorization: Bearer $RESELLER_KEY"
+curl http://localhost:8080/v1/keys -H "Authorization: Bearer $RESELLER_KEY"
 
 # Rotate. Returns 429 rotate_cooldown while the key is younger than keys.rotate_cooldown_seconds.
-curl -X POST http://localhost:56787/v1/keys/KEY_ID/rotate -H "Authorization: Bearer $RESELLER_KEY"
+curl -X POST http://localhost:8080/v1/keys/KEY_ID/rotate -H "Authorization: Bearer $RESELLER_KEY"
 ```
 
 A new key (from signup, a child key, or a rotation) is returned once, as `{id, account_id, key, key_prefix, dashboard_token, dashboard_url, api_base, limits, notice}`. All keys on an account share its credit.
@@ -770,27 +770,27 @@ A new key (from signup, a child key, or a rotation) is returned once, as `{id, a
 ### Account, redeem, and checkout
 
 ```sh
-curl http://localhost:56787/v1/account -H "Authorization: Bearer $RESELLER_KEY"
-curl 'http://localhost:56787/v1/account/usage?days=7' -H "Authorization: Bearer $RESELLER_KEY"
-curl 'http://localhost:56787/v1/account/requests?limit=20&status=2xx' -H "Authorization: Bearer $RESELLER_KEY"
+curl http://localhost:8080/v1/account -H "Authorization: Bearer $RESELLER_KEY"
+curl 'http://localhost:8080/v1/account/usage?days=7' -H "Authorization: Bearer $RESELLER_KEY"
+curl 'http://localhost:8080/v1/account/requests?limit=20&status=2xx' -H "Authorization: Bearer $RESELLER_KEY"
 
 # Returns 400 invalid_code when the code is unknown, expired, or already used
-curl -X POST http://localhost:56787/v1/account/redeem \
+curl -X POST http://localhost:8080/v1/account/redeem \
   -H "Authorization: Bearer $RESELLER_KEY" -H 'Content-Type: application/json' \
   -d '{"code":"RES-XXXX-XXXX"}'
 
-curl http://localhost:56787/v1/plans
+curl http://localhost:8080/v1/plans
 # Returns {"method","url","order_id"}
-curl -X POST http://localhost:56787/v1/account/checkout \
+curl -X POST http://localhost:8080/v1/account/checkout \
   -H "Authorization: Bearer $RESELLER_KEY" -H 'Content-Type: application/json' \
   -d '{"plan_code":"monthly","method":"stripe"}'
-curl http://localhost:56787/v1/account/payments -H "Authorization: Bearer $RESELLER_KEY"
+curl http://localhost:8080/v1/account/payments -H "Authorization: Bearer $RESELLER_KEY"
 ```
 
 ## Proxying
 
 ```sh
-curl http://localhost:56787/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer $RESELLER_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model":"your-model","messages":[{"role":"user","content":"Hello"}],"stream":true}'
@@ -855,7 +855,7 @@ Every request goes through the same steps, and each step has its own refusals:
 `GET /v1/models` lists the catalog in the OpenAI format. It does not need a key and is not metered. Anonymous callers see free models only. With a key, the list holds the free models and the paid models the key may use, and it returns `402 insufficient_quota` when the balance is empty and no free model exists. The list never shows upstream names, provider ids, URLs, keys, or raw prices. Disabled entries and models the key may not use are hidden, and aliases are not listed. Pricing, when `show_pricing` is on for a paid model, uses the caller's effective markup.
 
 ```sh
-curl http://localhost:56787/v1/models
+curl http://localhost:8080/v1/models
 ```
 
 ### Choosing a model
@@ -870,7 +870,7 @@ For uploads, the provider is chosen before the file streams. The server buffers 
 ### Image requests
 
 ```sh
-curl http://localhost:56787/v1/images \
+curl http://localhost:8080/v1/images \
   -H "Authorization: Bearer $RESELLER_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model":"meta/muse-image","prompt":"Make the sky orange",
@@ -1127,7 +1127,7 @@ Keys are scoped to the account and are kept with the credit lot or subscription.
 | `--config <FILE>` | `RESELLER_CONFIG` | `reseller.toml` | Seed file, read on first start only |
 | `--database <FILE>` | `DB_FILE` | `.reseller/reseller.db` | SQLite database |
 | `--host <IP>` | `HOST` | `0.0.0.0` | Listen address |
-| `--port <PORT>` | `PORT` | `56787` | Listen port |
+| `--port <PORT>` | `PORT` | `8080` | Listen port |
 | `--theme-dir <DIR>` | `RESELLER_THEME_DIR` | none | White-label files, served under `/theme/` |
 
 ### Subcommands
@@ -1268,7 +1268,7 @@ The webhook verifies the signature over the raw body, with a five-minute toleran
 To test locally, use Stripe test mode and the Stripe CLI:
 
 ```sh
-stripe listen --forward-to localhost:56787/webhooks/stripe
+stripe listen --forward-to localhost:8080/webhooks/stripe
 # Save the whsec_ secret that the command prints in Settings, then make a test checkout in the UI.
 ```
 
@@ -1466,7 +1466,7 @@ cargo test --locked
 | `config/` | Settings (`mod.rs`), `providers.rs`, `models.rs`, `routing.rs`, `free.rs`, `branding.rs`, `billing.rs`, `payments.rs`, `stores.rs`, `signup.rs`, `keys.rs`, `rate_limits.rs`, `reasoning.rs`, and `mcp.rs` |
 | `db.rs`, `error.rs` | SQLite access and the API error type |
 
-The embedded UI (`assets/`) is plain HTML, CSS, and JavaScript, served under a strict Content-Security-Policy. The script is a set of ES modules in `assets/app/`, and `main.js` is the entry point. There is no frontend build step. Integration tests in `tests/` drive the real router against mock upstreams.
+The embedded UI (`web/`) is plain HTML, CSS, and JavaScript, served under a strict Content-Security-Policy. The script is a set of ES modules in `web/app/`, and `main.js` is the entry point. There is no frontend build step. Integration tests in `tests/` drive the real router against mock upstreams.
 
 ## License
 
